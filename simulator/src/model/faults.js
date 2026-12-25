@@ -32,6 +32,7 @@ export class FaultController {
     this.progress = 0; // rozvoj 0 až 1
     this.spikeRemaining = 0; // kolik sekund ještě trvá špička
     this.randomTimer = 0; // odpočet do konce přestávky / poruchy v režimu „náhodně“
+    this.fixedRandomSeverity = null; // jen generátor pro test: pevná síla v režimu „náhodně“ (jinak 50 až 100 %)
   }
 
   /** Jak moc je porucha rozvinutá, v % (rozvoj × síla). */
@@ -77,7 +78,9 @@ export class FaultController {
           this.randomTimer = this.#randomPause();
         } else {
           // přestávka skončila -> nová náhodná porucha
-          this.severity = Math.round(this.rng.uniform(50, 100));
+          // náhodná síla se vylosuje vždy, aby pevná síla nezměnila pořadí a časy poruch
+          const randomSeverity = Math.round(this.rng.uniform(50, 100));
+          this.severity = this.fixedRandomSeverity ?? randomSeverity;
           this.#start(this.rng.int(1, 4));
           this.randomTimer = this.type === FaultType.SPIKE ? Infinity : this.rng.int(2 * 60, 10 * 60);
         }

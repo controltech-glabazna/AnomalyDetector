@@ -89,6 +89,8 @@ test('chybějící hodnota se po čekání doplní poslední známou, skupina be
   assembler.flush();
   assert.deepEqual(records.map((r) => r.t), [1000, 2000]);
   assert.equal(records[1].speed, 7, 'doplněno z poslední známé hodnoty');
+  assert.equal(records[1].filled, true, 'doplněný záznam je označený');
+  assert.equal(records[0].filled, false);
   assert.equal(assembler.dropped, 1);
 });
 

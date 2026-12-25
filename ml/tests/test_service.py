@@ -1,0 +1,64 @@
+"""API služby: /score přijme jen pět veličin, nic ze složky Simulation."""
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from anomaly import storage
+from anomaly.features import QUANTITIES, Normalizer
+from anomaly.model import Autoencoder
+from anomaly.service import HOST, create_app
+
+
+@pytest.fixture
+def client(tmp_path):
+    # malý „naučený“ model s náhodnými váhami stačí na kontrolu API
+    normalizer = Normalizer(np.zeros(5), np.ones(5), np.zeros(5), np.ones(5))
+    storage.save(storage.TrainedModel(Autoencoder(), normalizer, 1.0, {"created": "test"}), tmp_path)
+    return TestClient(create_app(tmp_path))
+
+
+def window():
+    return {name: [1.0] * 60 for name in QUANTITIES}
+
+
+def test_service_listens_only_on_localhost():
+    assert HOST == "127.0.0.1"
+
+
+def test_model_is_loaded_after_restart(client):
+    assert client.get("/status").json()["state"] == "ready"
+
+
+def test_score_accepts_exactly_five_quantities(client):
+    response = client.post("/score", json=window())
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body["contributions"]) == set(QUANTITIES)
+    assert set(body["expected"]) == set(QUANTITIES)
+    assert abs(sum(body["contributions"].values()) - 1) < 1e-6
+    assert body["threshold"] == 1.0
+
+
+@pytest.mark.parametrize("extra", ["faultActive", "faultLevel", "faultType", "faultSeverity", "faultMode", "programActive", "t"])
+def test_score_rejects_simulation_tags(client, extra):
+    payload = window()
+    payload[extra] = [1.0] * 60
+    response = client.post("/score", json=payload)
+    assert response.status_code == 422, f"{extra} nesmí projít"
+
+
+def test_score_rejects_wrong_window_length(client):
+    payload = window()
+    payload["speed"] = [1.0] * 59
+    assert client.post("/score", json=payload).status_code == 422
+
+
+def test_score_without_model_is_refused(tmp_path):
+    client = TestClient(create_app(tmp_path / "empty"))
+    assert client.get("/status").json()["state"] == "untrained"
+    assert client.post("/score", json=window()).status_code == 409
+
+
+def test_train_refuses_paths_outside_data(client):
+    assert client.post("/train", json={"csv": "../../etc/passwd"}).status_code == 400

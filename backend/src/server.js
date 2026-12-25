@@ -1,5 +1,5 @@
 // Backend: OPC UA -> záznamy po sekundách -> historie 30 min -> WebSocket pro web.
-// Spuštění: npm start   (proměnné prostředí PORT, OPCUA_URL, ALLOWED_ORIGINS)
+// Spuštění: npm start   (proměnné prostředí PORT, OPCUA_URL, ML_URL, ALLOWED_ORIGINS)
 // Poslouchá jen na 127.0.0.1 a WebSocket přijme jen ze stránky webu (kontrola hlavičky Origin).
 
 import http from 'node:http';
@@ -10,11 +10,13 @@ import { OpcuaSource } from './opcuaSource.js';
 import { RecordAssembler } from './assembler.js';
 import { History } from './history.js';
 import { validateCommand } from './commands.js';
-import { MEASURED_TAGS } from './tags.js';
+import { MEASURED_TAGS, STATE_TAGS } from './tags.js';
+import { Detector } from './detector.js';
 
 export const DEFAULT_PORT = 3100;
 export const DEFAULT_OPCUA_URL = 'opc.tcp://localhost:4860/UA/PumpSimulator';
 export const LISTEN_HOST = '127.0.0.1'; // jen tento počítač, ne celá síť
+export const DEFAULT_ML_URL = 'http://127.0.0.1:8100'; // služba neuronové sítě
 // stránky, ze kterých smí prohlížeč otevřít WebSocket (web na portu 5180)
 export const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:5180', 'http://127.0.0.1:5180'];
 
@@ -50,6 +52,8 @@ function waveformToJson(t, samples) {
  * @param {number} [options.reconnectDelayMs]
  * @param {number} [options.watchdogMs] po jaké době bez dat se spojení naváže znovu
  * @param {string[]} [options.allowedOrigins] stránky, ze kterých smí prohlížeč otevřít WebSocket
+ * @param {string} [options.mlUrl] adresa služby neuronové sítě
+ * @param {object} [options.detectorOptions] volby detektoru pro testy (intervalMs, dataDir, trainingHours, pollMs)
  */
 export async function startBackend({
   port = DEFAULT_PORT,
@@ -58,6 +62,8 @@ export async function startBackend({
   staleMs = 3000,
   reconnectDelayMs = 2000,
   watchdogMs = 5000,
+  mlUrl = DEFAULT_ML_URL,
+  detectorOptions = {},
 } = {}) {
   const history = new History();
   let lastWaveform = null;
@@ -68,7 +74,7 @@ export async function startBackend({
     opcua: 'disconnected', // connecting | connected | disconnected
     dataStale: true, // true = data nejsou aktuální
     lastRecordTime: null, // čas zdroje posledního záznamu (ms)
-    detector: { state: 'untrained' }, // do bloku 3 vždy „Nenaučeno“
+    detector: null, // stav detektoru (doplní se níž)
   };
 
   // --- WebSocket ---
@@ -102,7 +108,7 @@ export async function startBackend({
 
   wss.on('connection', (ws) => {
     // nový prohlížeč dostane celou historii, poslední kmitání a stav
-    send(ws, { type: 'snapshot', history: history.list(), waveform: lastWaveform, status });
+    send(ws, { type: 'snapshot', history: history.list(), waveform: lastWaveform, status, detection: detector.lastResult });
     ws.on('message', async (data) => {
       let message;
       try {
@@ -110,8 +116,17 @@ export async function startBackend({
       } catch {
         return;
       }
+      if (message?.type === 'train') {
+        const result = detector.train();
+        send(ws, { type: 'trainResult', ok: result.ok, error: result.error });
+        return;
+      }
       if (message?.type !== 'command') return;
       const reply = (ok, error) => send(ws, { type: 'commandResult', id: message.id, tag: message.tag, ok, error });
+      // během učení jsou poruchy zamčené
+      if (detector.faultsLocked && String(message.tag).startsWith('fault')) {
+        return reply(false, 'Poruchy jsou během učení zamčené');
+      }
       const check = validateCommand(message, assembler.state);
       if (!check.ok) return reply(false, check.error);
       const result = await source.write(check.tag, check.value);
@@ -128,11 +143,27 @@ export async function startBackend({
       lastRecordReceivedAt = Date.now();
       updateStatus({ dataStale: false, lastRecordTime: record.t });
       broadcast({ type: 'record', record, waveform: lastWaveform });
+      detector.onRecord();
     },
   });
 
   // --- OPC UA ---
   const source = new OpcuaSource({ url: opcuaUrl, reconnectDelayMs });
+
+  // --- detektor (služba neuronové sítě) ---
+  const faultModeTag = STATE_TAGS.find((tag) => tag.key === 'faultMode');
+  const detector = new Detector({
+    mlUrl,
+    getHistory: () => history.list(),
+    writeFaultMode: (key, value) => source.write(faultModeTag, value),
+    ...detectorOptions,
+  });
+  status.detector = detector.status;
+  detector.on('status', (detectorStatus) => {
+    status.detector = detectorStatus;
+    broadcast({ type: 'status', status });
+  });
+  detector.on('result', (result) => broadcast({ type: 'detection', result }));
   source.on('measured', (key, value, time) => assembler.addMeasured(key, value, time));
   source.on('state', (key, value) => assembler.setState(key, value));
   source.on('status', (opcua) => {
@@ -156,14 +187,17 @@ export async function startBackend({
     server.listen(port, LISTEN_HOST, resolveListen);
   });
   source.start();
+  detector.start();
 
   return {
     port: server.address().port,
     address: server.address().address,
     history,
     status,
+    detector,
     stop: async () => {
       clearInterval(timer);
+      detector.stop();
       await source.stop();
       for (const ws of wss.clients) ws.terminate();
       wss.close();
@@ -176,12 +210,13 @@ export async function startBackend({
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? DEFAULT_PORT);
   const opcuaUrl = process.env.OPCUA_URL ?? DEFAULT_OPCUA_URL;
+  const mlUrl = process.env.ML_URL ?? DEFAULT_ML_URL;
   // seznam povolených stránek jde přepsat, např. ALLOWED_ORIGINS=http://localhost:5181
   const allowedOrigins = process.env.ALLOWED_ORIGINS
     ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
     : DEFAULT_ALLOWED_ORIGINS;
-  const backend = await startBackend({ port, opcuaUrl, allowedOrigins });
-  console.log(`Backend běží: http://${backend.address}:${backend.port} (WebSocket /ws), simulátor ${opcuaUrl}`);
+  const backend = await startBackend({ port, opcuaUrl, allowedOrigins, mlUrl });
+  console.log(`Backend běží: http://${backend.address}:${backend.port} (WebSocket /ws), simulátor ${opcuaUrl}, síť ${mlUrl}`);
   console.log(`WebSocket povolen ze stránek: ${allowedOrigins.join(', ')}`);
   const shutdown = async () => {
     await backend.stop();

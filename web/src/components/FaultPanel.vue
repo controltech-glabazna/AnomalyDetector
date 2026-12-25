@@ -20,6 +20,9 @@ const TYPE_NAMES = { 0: 'žádná', 1: 'špička teploty', 2: 'opotřebení lož
 const { state, sendCommand, canControl } = useMachine();
 const record = computed(() => state.lastRecord);
 const mode = computed(() => record.value?.faultMode ?? 0);
+// během učení jsou poruchy zamčené
+const locked = computed(() => state.status?.detector?.faultsLocked === true);
+const enabled = computed(() => canControl.value && !locked.value);
 
 // rozepsané hodnoty síly a zrychlení
 const severity = ref(100);
@@ -52,13 +55,14 @@ const statusText = computed(() => {
         :key="m.value"
         :class="{ selected: mode === m.value }"
         :aria-pressed="mode === m.value"
-        :disabled="!canControl"
+        :disabled="!enabled"
         @click="send('faultMode', m.value)"
       >
         {{ m.label }}
       </button>
     </div>
 
+    <p v-if="locked" class="locked">Poruchy jsou během učení zamčené.</p>
     <p class="status" :class="{ active: record?.faultActive }">{{ statusText }}</p>
 
     <template v-if="mode === 1">
@@ -67,27 +71,27 @@ const statusText = computed(() => {
           v-for="t in TYPES"
           :key="t.value"
           :class="{ selected: record?.faultActive && record?.faultType === t.value }"
-          :disabled="!canControl"
+          :disabled="!enabled"
           @click="send('faultType', t.value)"
         >
           {{ t.label }}
         </button>
       </div>
-      <button class="repair" :disabled="!canControl || !record?.faultActive" @click="send('faultType', 0)">
+      <button class="repair" :disabled="!enabled || !record?.faultActive" @click="send('faultType', 0)">
         Opravit (vypnout poruchu)
       </button>
 
       <div class="field row">
         <span class="name">Síla</span>
-        <input v-model.number="severity" type="number" min="0" max="100" step="5" :disabled="!canControl" @keyup.enter="send('faultSeverity', severity)" />
+        <input v-model.number="severity" type="number" min="0" max="100" step="5" :disabled="!enabled" @keyup.enter="send('faultSeverity', severity)" />
         <span class="muted">%</span>
-        <button :disabled="!canControl" @click="send('faultSeverity', severity)">Nastavit</button>
+        <button :disabled="!enabled" @click="send('faultSeverity', severity)">Nastavit</button>
       </div>
       <div class="field row">
         <span class="name">Zrychlení</span>
-        <input v-model.number="speedup" type="number" min="1" max="10000" step="1" :disabled="!canControl" @keyup.enter="send('faultSpeedup', speedup)" />
+        <input v-model.number="speedup" type="number" min="1" max="10000" step="1" :disabled="!enabled" @keyup.enter="send('faultSpeedup', speedup)" />
         <span class="muted">×</span>
-        <button :disabled="!canControl" @click="send('faultSpeedup', speedup)">Nastavit</button>
+        <button :disabled="!enabled" @click="send('faultSpeedup', speedup)">Nastavit</button>
       </div>
       <p class="hint muted">Zrychluje jen rozvoj poruchy, ne čas stroje.</p>
     </template>
@@ -117,6 +121,10 @@ button.selected {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-on-accent);
+}
+.locked {
+  margin: 12px 0 0;
+  color: var(--color-warning);
 }
 .status {
   margin: 12px 0;

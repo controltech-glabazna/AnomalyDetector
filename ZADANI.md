@@ -175,11 +175,24 @@ Příkaz vyhodnotí naučený model na jiném seedu, na zdravých datech i na da
 
 Cíl: všechny čtyři poruchy při plné síle zachycené a nejvýš jedno plané hlášení za hodinu. Je to cíl k ověření, ne předem daný výsledek. Hranici nelaď podle testovacích dat.
 
+### Upřesnění (rozhodnuto při stavbě bloku 3)
+
+- Python 3.13 přes `uv` jen pro `ml/`, PyTorch 2.15 jen na procesor. Služba poslouchá jen na 127.0.0.1:8100.
+- Tlak, proud a RMS jdou do sítě jako `log(x + c)`, kde c je nad šumem snímače (0,1 bar, 0,5 A, 0,1 mm/s), aby šum stojícího stroje nedělal velké skoky.
+- Kolísání = log směrodatné odchylky rozdílů sousedních hodnot za posledních 15 s okna, zdola omezené.
+- Normalizace: (hodnota − průměr) / směrodatná odchylka, jen z trénovací části.
+- Síť 305 → 128 → 32 → 8 → 32 → 128 → 305. Skóre = průměr 10 skupinových chyb (hodnoty a kolísání každé veličiny mají stejnou váhu).
+- Data pro učení: seed 101, 16 úseků po 30 min, 4 na hranici vybrané tak, aby obě části měly stání, rozjezd, všechna pásma otáček a ustálený běh na 1800. Učení má pevný seed 42.
+- Hranice = 99,9. percentil skóre na odložené části. Hlášení začne po 3 s nad hranicí a skončí po 10 s pod ní.
+- Z-score: klouzavé okno 5 min, mez 4 odchylky, stejné zpoždění hlášení.
+- Okno do sítě jen z 60 záznamů po sobě (rozestup 1 s) bez doplněných hodnot, jinak „Sbírám data“.
+- Test: seed 202 zdravý provoz (plané poplachy za hodinu), seed 303 poruchy se silou 50 až 100 %, seed 404 poruchy na plnou sílu (generátor má volbu `--fault-severity`). Výsledky zvlášť za běhu a na stojícím stroji, s počty. Hlášení do 15 min po opravě se vykazují jako doznívání, ne jako planá. Zvlášť se vykazuje, kolik poruch se ohlásilo až po opravě.
+
 ### Hotovo, když
 
-- [ ] „Naučit“ projde celé z webu a po restartu se model načte
-- [ ] test vypíše výsledky sítě i z-score a jsou zapsané v README
-- [ ] test ověřuje, že se do služby neposílají tagy ze `Simulation`
+- [x] „Naučit“ projde celé z webu a po restartu se model načte
+- [x] test vypíše výsledky sítě i z-score a jsou zapsané v README (cíl detekce zatím splněný není, viz README)
+- [x] test ověřuje, že se do služby neposílají tagy ze `Simulation`
 
 ## 5. Blok 4: stránka Anomálie
 

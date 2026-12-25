@@ -19,6 +19,18 @@ test('s poruchami přibudou sloupce fault_type a fault_level', () => {
   assert.ok(faultRows.length > 0, 'během hodiny proběhla aspoň jedna porucha');
 });
 
+test('pevná síla poruch: stejné poruchy ve stejných časech, jen se silou 100 %', () => {
+  const parse = (csv) => csv.trimEnd().split('\n').slice(1).map((l) => l.split(','));
+  const random = parse(generateCsv({ seconds: 2 * 3600, seed: 3, faults: true }));
+  const full = parse(generateCsv({ seconds: 2 * 3600, seed: 3, faults: true, faultSeverity: 100 }));
+  assert.deepEqual(full.map((r) => r[6]), random.map((r) => r[6]), 'typy a časy poruch se nezměnily');
+  const levels = full.filter((r) => r[6] !== '0' && r[6] !== '1').map((r) => Number(r[7]));
+  assert.ok(levels.length > 0);
+  assert.equal(Math.max(...levels), 100, 'plně rozvinutá porucha má úroveň 100 %');
+  const randomMax = Math.max(...random.filter((r) => r[6] !== '0').map((r) => Number(r[7])));
+  assert.ok(randomMax <= 100);
+});
+
 test('stejný seed dá stejný soubor, jiný seed jiný', () => {
   const a = generateCsv({ seconds: 1800, seed: 5 });
   const b = generateCsv({ seconds: 1800, seed: 5 });

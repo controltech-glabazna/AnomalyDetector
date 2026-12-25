@@ -17,6 +17,7 @@ const state = reactive({
   status: null, // stav z backendu: { opcua, dataStale, lastRecordTime, detector }
   lastRecord: null,
   waveform: null, // { t, samples }
+  detection: null, // poslední výsledek sítě (skóre, hranice, podíly, z-score)
   lastRecordAt: 0, // kdy záznam přišel (hodiny prohlížeče)
   now: Date.now(), // tiká každou sekundu (časové okno grafů, „před X s“)
 });
@@ -24,6 +25,7 @@ const state = reactive({
 let ws = null;
 let started = false;
 let nextCommandId = 0;
+let trainResolve = null;
 const pendingCommands = new Map();
 
 function connect() {
@@ -58,6 +60,7 @@ function handleMessage(message) {
       for (const record of message.history) pushRecord(record);
       state.status = message.status;
       state.waveform = message.waveform;
+      state.detection = message.detection ?? null;
       state.lastRecord = history[history.length - 1] ?? null;
       // snapshot je historie, ne nové měření; aktuálnost určí až příští záznam
       state.lastRecordAt = message.status.dataStale ? 0 : Date.now();
@@ -72,6 +75,13 @@ function handleMessage(message) {
       break;
     case 'status':
       state.status = message.status;
+      break;
+    case 'detection':
+      state.detection = message.result;
+      break;
+    case 'trainResult':
+      trainResolve?.({ ok: message.ok, error: message.error });
+      trainResolve = null;
       break;
     case 'commandResult': {
       const resolve = pendingCommands.get(message.id);
@@ -98,6 +108,21 @@ function sendCommand(tag, value) {
   });
 }
 
+/** Spustí učení („Naučit“). Průběh pak chodí ve stavu detektoru. */
+function startTraining() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'Bez spojení se serverem' });
+  return new Promise((resolve) => {
+    trainResolve = resolve;
+    ws.send(JSON.stringify({ type: 'train' }));
+    setTimeout(() => {
+      if (trainResolve === resolve) {
+        trainResolve = null;
+        resolve({ ok: false, error: 'Server neodpověděl' });
+      }
+    }, 5000);
+  });
+}
+
 // --- odvozené stavy ---
 
 /** Proč data nejsou aktuální (null = jsou živá). */
@@ -119,5 +144,5 @@ export function useMachine() {
       state.now = Date.now();
     }, 1000);
   }
-  return { state, history, revision, sendCommand, staleReason, isLive, canControl };
+  return { state, history, revision, sendCommand, startTraining, staleReason, isLive, canControl };
 }

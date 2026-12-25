@@ -8,11 +8,13 @@ import { rms } from '../../shared/signal.js';
  * Spočítá zadanou dobu provozu podle programu a vrátí CSV jako string.
  * @param {{seconds: number, seed: number, faults?: boolean}} options
  *   faults = true zapne režim „náhodně“ a přidá sloupce fault_type, fault_level
+ *   faultSeverity = pevná síla poruch v % (jinak náhodně 50 až 100 %)
  */
-export function generateCsv({ seconds, seed, faults = false }) {
+export function generateCsv({ seconds, seed, faults = false, faultSeverity = null }) {
   const model = new PumpModel({ seed });
   model.write('ProgramActive', true);
   if (faults) model.write('FaultMode', FaultMode.RANDOM);
+  if (faultSeverity !== null) model.faults.fixedRandomSeverity = faultSeverity;
 
   const header = ['t', 'speed', 'pressure', 'current', 'temperature', 'rms'];
   if (faults) header.push('fault_type', 'fault_level');

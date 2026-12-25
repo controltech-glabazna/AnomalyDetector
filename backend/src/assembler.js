@@ -76,6 +76,9 @@ export class RecordAssembler {
   #emit(time, values) {
     const merged = { ...this.lastKnown, ...values };
     const { waveform, ...measured } = merged;
+    // filled = některá hodnota chyběla a doplnila se poslední známá.
+    // Takový záznam se zobrazí, ale do okna pro síť nesmí (vypadal by jako zamrzlý snímač).
+    const filled = this.measuredKeys.some((key) => !(key in values));
     this.lastKnown = merged;
     this.lastEmitted = time;
     const record = {
@@ -83,6 +86,7 @@ export class RecordAssembler {
       ...measured,
       rms: rms(waveform),
       crest: crestFactor(waveform),
+      filled,
       ...this.state,
     };
     this.onRecord(record, waveform);

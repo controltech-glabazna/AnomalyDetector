@@ -53,7 +53,7 @@ test('nový prohlížeč dostane snapshot se stavem', () => {
   const snapshot = messages.find((m) => m.type === 'snapshot');
   assert.ok(snapshot);
   assert.ok(Array.isArray(snapshot.history));
-  assert.equal(snapshot.status.detector.state, 'untrained');
+  assert.ok(snapshot.status.detector.state, 'stav detektoru je v snapshotu');
 });
 
 test('60 kroků simulátoru = 60 záznamů, žádný chybí ani se neopakuje', async () => {

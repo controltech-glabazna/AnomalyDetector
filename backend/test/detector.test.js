@@ -169,5 +169,5 @@ test('Naučit: poruchy se vypnou a zamknou, vygenerují se data, pak se odemknou
   await waitFor(() => lastStatus()?.detector?.state === 'training', 10000, 'stav Učení');
   await waitFor(() => lastStatus()?.detector?.faultsLocked === false, 20000, 'odemčení po učení');
   assert.equal(lastStatus().detector.error, null);
-  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101.csv')), 'data pro učení vygenerovaná');
+  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h.csv')), 'data pro učení vygenerovaná');
 });

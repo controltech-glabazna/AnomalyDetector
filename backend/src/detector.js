@@ -17,7 +17,7 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'
 export const DEFAULT_DATA_DIR = resolve(process.env.DATA_DIR ?? resolve(PROJECT_ROOT, 'data'));
 const GENERATOR = resolve(PROJECT_ROOT, 'simulator', 'src', 'generate.js');
 export const TRAINING_SEED = 101; // seed dat pro učení (test používá jiné)
-const TRAINING_CSV = `training/train_seed${TRAINING_SEED}.csv`; // cesta uvnitř data/
+export const TRAINING_HOURS = 24; // délka dat pro učení (vybráno laděním, viz README)
 
 /** Okno pro síť: jen pět veličin z posledních 60 záznamů. */
 export function buildScorePayload(records) {
@@ -65,7 +65,7 @@ export class Detector extends EventEmitter {
    * @param {string} [options.dataDir]
    * @param {number} [options.trainingHours]
    */
-  constructor({ mlUrl, getHistory, writeFaultMode, intervalMs = 1000, dataDir = DEFAULT_DATA_DIR, trainingHours = 8, pollMs = 2000 }) {
+  constructor({ mlUrl, getHistory, writeFaultMode, intervalMs = 1000, dataDir = DEFAULT_DATA_DIR, trainingHours = TRAINING_HOURS, pollMs = 2000 }) {
     super();
     this.mlUrl = mlUrl;
     this.getHistory = getHistory;
@@ -191,7 +191,7 @@ export class Detector extends EventEmitter {
       await this.#generate();
 
       // 3)–5) učení, hranice a uložení řeší služba; průběh čteme z /status
-      const start = await request(`${this.mlUrl}/train`, { method: 'POST', body: { csv: TRAINING_CSV } });
+      const start = await request(`${this.mlUrl}/train`, { method: 'POST', body: { csv: this.#trainingCsv() } });
       if (!start.ok) throw new Error(start.data?.detail ?? `Učení nešlo spustit (${start.status})`);
       for (;;) {
         await new Promise((r) => setTimeout(r, 500));
@@ -217,8 +217,13 @@ export class Detector extends EventEmitter {
     }
   }
 
+  /** Cesta k datům pro učení uvnitř data/, např. training/train_seed101_24h.csv. */
+  #trainingCsv() {
+    return `training/train_seed${TRAINING_SEED}_${this.trainingHours}h.csv`;
+  }
+
   #generate() {
-    const out = resolve(this.dataDir, TRAINING_CSV);
+    const out = resolve(this.dataDir, this.#trainingCsv());
     mkdirSync(dirname(out), { recursive: true });
     const args = [GENERATOR, '--hours', String(this.trainingHours), '--seed', String(TRAINING_SEED), '--out', out];
     return new Promise((resolveRun, rejectRun) => {

@@ -3,7 +3,8 @@
 Endpointy:
 - GET  /status  stav služby (untrained, training, ready, error), průběh učení, chyba
 - POST /train   spustí učení z CSV v data/ (běží na pozadí, průběh je v /status)
-- POST /score   jedno okno 60 s pěti veličin -> skóre, hranice, hlášení, složené hodnoty, podíly
+- POST /score   jedno okno 60 s pěti veličin -> skóre, hranice, hlášení, odhad hodnot, podíly
+               (skóre = největší poměr odchylky k její hranici, hranice je tedy vždy 1)
 - POST /reset   vynuluje hlášení a z-score (backend ho volá po výpadku dat)
 
 /score přijme JEN pět veličin. Jakékoli jiné pole (třeba faultActive ze složky
@@ -28,8 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import storage
 from .detector import AlarmState, ZScoreDetector
-from .features import QUANTITIES, WINDOW, inverse_transform, series_to_vectors
-from .model import contributions_from_groups, evaluate_vectors
+from .features import QUANTITIES, WINDOW
+from .scoring import analyze
 from .train import train_from_csv
 
 HOST = "127.0.0.1"  # jen tento počítač, ne celá síť
@@ -72,7 +73,7 @@ class Service:
         info = None
         if self.trained:
             m = self.trained.meta
-            info = {"threshold": self.trained.threshold, "created": m.get("created"),
+            info = {"threshold": self.trained.threshold, "created": m.get("created"), "config": self.trained.config.get("name"),
                     "train_windows": m.get("train_windows"), "validation_windows": m.get("validation_windows")}
         return {"state": self.state, "progress": self.progress, "error": self.error, "model": info}
 
@@ -124,15 +125,13 @@ class Service:
             raise HTTPException(409, "Model není naučený")
         values = {name: np.asarray(getattr(request, name), dtype=np.float64) for name in QUANTITIES}
 
-        vectors = series_to_vectors(values, trained.normalizer)  # jedno okno -> (1, 305)
-        recon, groups, scores = evaluate_vectors(trained.model, vectors)
-        score = float(scores[0])
+        # jedno okno -> skóre, poměry veličin k hranicím, podíly a odhad hodnot
+        result = analyze(trained.model, trained.normalizer, trained.config, trained.thresholds, values, with_expected=True)
+        score = float(result.score[0])
         above = score > trained.threshold
         alarm = self.alarm.update(above)
-
-        # složené hodnoty v jednotkách (celé okno i poslední sekunda)
-        expected = inverse_transform(trained.normalizer.values_from_vectors(recon))[0]  # (60, 5)
-        contributions = contributions_from_groups(groups)[0]
+        expected = result.expected[0]  # (60, 5) v jednotkách
+        contributions = result.contributions[0]
 
         if not self.zscore_primed:
             self.zscore.prime({name: values[name][:-1].tolist() for name in QUANTITIES})
@@ -147,6 +146,8 @@ class Service:
             "expected": {name: float(expected[-1, i]) for i, name in enumerate(QUANTITIES)},
             "expectedWindow": {name: expected[:, i].round(4).tolist() for i, name in enumerate(QUANTITIES)},
             "contributions": {name: float(contributions[i]) for i, name in enumerate(QUANTITIES)},
+            "ratios": {name: float(result.ratios[0, i]) for i, name in enumerate(QUANTITIES)},
+            "regime": "change" if result.regime[0] else "steady",
             "zscore": z,
         }
 

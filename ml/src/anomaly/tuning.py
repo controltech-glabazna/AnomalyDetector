@@ -1,0 +1,76 @@
+"""Ladění na vývojových datech (seedy 501, 502, 505), krok po kroku.
+
+    uv run python -m anomaly.tuning first step1 step2 step3
+
+Pro každý krok naučí detektor na datech pro učení (seed 101) a vyhodnotí
+vývojová data. Výsledek přidá jako řádek do tabulky data/dev/tuning.json
+a tabulku vypíše. Testovací seedy (606, 707, 808) se tu nepoužívají.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+from . import config as cfg
+from . import storage
+from .evaluate import FAULT_NAMES, GENERATOR, evaluate_set
+from .train import train_from_csv
+
+STEPS = {"first": cfg.FIRST_VERSION, "step1": cfg.STEP1, "step1b": cfg.STEP1B, "step2": cfg.STEP2, "step3": cfg.STEP3, "step4": cfg.STEP4, "step4m2": cfg.STEP4_M2, "step4m3": cfg.STEP4_M3}
+TABLE = storage.DATA_DIR / "dev" / "tuning.json"
+
+
+def training_csv(hours: int):
+    name = "train_seed101.csv" if hours == 8 else f"train_seed101_{hours}h.csv"
+    out = storage.DATA_DIR / "training" / name
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["node", str(GENERATOR), "--hours", str(hours), "--seed", "101", "--out", str(out)], check=True, capture_output=True)
+    return out
+
+
+def row(name: str, config: dict, summary: dict, meta: dict) -> dict:
+    return {"name": name, "config": config, "summary": summary, "train_seconds": meta["seconds"]}
+
+
+def cell(item: dict) -> str:
+    text = f"{item['during']} z {item['total']}"
+    if item["median_delay"] is not None:
+        text += f" ({item['median_delay']} s)"
+    return text
+
+
+def print_table(rows: list[dict]) -> None:
+    head = ["krok", "plané/h 501", *[f"{n} 505" for n in FAULT_NAMES.values()], "poruchy 502 celkem", "doznívání 505"]
+    print(" | ".join(head))
+    for r in rows:
+        s = r["summary"]
+        full, part = s["faults_full_net"], s["faults_net"]
+        part_during = sum(part[n]["during"] for n in FAULT_NAMES.values())
+        part_total = sum(part[n]["total"] for n in FAULT_NAMES.values())
+        cells = [r["name"], f"{s['healthy_net']['per_hour']:.2f}", *[cell(full[n]) for n in FAULT_NAMES.values()],
+                 f"{part_during} z {part_total}", str(full["lingering"])]
+        print(" | ".join(cells))
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    rows = json.loads(TABLE.read_text(encoding="utf-8")) if TABLE.exists() else []
+    for key in sys.argv[1:]:
+        config = STEPS[key]
+        print(f"--- {config['name']} ---")
+        trained = train_from_csv(training_csv(config["training_hours"]), config=config)
+        summary = evaluate_set(trained, "dev", verbose=False)
+        rows = [r for r in rows if r["name"] != config["name"]] + [row(config["name"], config, summary, trained.meta)]
+        TABLE.parent.mkdir(parents=True, exist_ok=True)
+        TABLE.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"učení {trained.meta['seconds']} s, skóre odložené části: medián {trained.meta['validation_score_median']:.3f}, "
+              f"podíl nad hranicí {trained.meta['validation_above_fraction'] * 100:.2f} %")
+    print()
+    print_table(rows)
+
+
+if __name__ == "__main__":
+    main()

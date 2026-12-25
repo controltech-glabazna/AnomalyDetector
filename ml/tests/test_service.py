@@ -5,8 +5,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from anomaly import storage
+from anomaly.config import DEFAULT_CONFIG
 from anomaly.features import QUANTITIES, Normalizer
 from anomaly.model import Autoencoder
+from anomaly.scoring import model_sizes
 from anomaly.service import HOST, create_app
 
 
@@ -14,7 +16,9 @@ from anomaly.service import HOST, create_app
 def client(tmp_path):
     # malý „naučený“ model s náhodnými váhami stačí na kontrolu API
     normalizer = Normalizer(np.zeros(5), np.ones(5), np.zeros(5), np.ones(5))
-    storage.save(storage.TrainedModel(Autoencoder(), normalizer, 1.0, {"created": "test"}), tmp_path)
+    thresholds = {"per_regime": [[1.0] * 5, [1.0] * 5], "volatility_band": {"lo": [-100.0] * 5, "hi": [100.0] * 5}}
+    model = Autoencoder(*model_sizes(DEFAULT_CONFIG))
+    storage.save(storage.TrainedModel(model, normalizer, dict(DEFAULT_CONFIG), thresholds, {"created": "test"}), tmp_path)
     return TestClient(create_app(tmp_path))
 
 
@@ -36,6 +40,8 @@ def test_score_accepts_exactly_five_quantities(client):
     body = response.json()
     assert set(body["contributions"]) == set(QUANTITIES)
     assert set(body["expected"]) == set(QUANTITIES)
+    assert set(body["ratios"]) == set(QUANTITIES)
+    assert body["score"] == pytest.approx(max(body["ratios"].values()))  # skóre = největší poměr
     assert abs(sum(body["contributions"].values()) - 1) < 1e-6
     assert body["threshold"] == 1.0
 

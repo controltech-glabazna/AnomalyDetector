@@ -97,67 +97,89 @@ uv run python -m anomaly.service
 | Příkaz (v `ml/`) | Co dělá |
 | --- | --- |
 | `uv run python -m anomaly.service` | služba sítě: `/status`, `/train`, `/score`, `/reset` |
-| `uv run python -m anomaly.evaluate` | test naučeného modelu na seedech 202, 303 a 404 (asi 40 s) |
-| `uv run python -m anomaly.train --csv ..\data\training\train_seed101.csv` | učení z příkazové řádky (jinak tlačítko Naučit) |
+| `uv run python -m anomaly.evaluate` | závěrečný test naučeného modelu (seedy 606, 707, 808, asi 1 min) |
+| `uv run python -m anomaly.evaluate --set dev` | vyhodnocení na vývojových datech (seedy 501, 502, 505) |
+| `uv run python -m anomaly.tuning first step1 ...` | ladění krok po kroku na vývojových datech, tabulka v `data/dev/tuning.json` |
+| `uv run python -m anomaly.train --csv ..\data\training\train_seed101_24h.csv` | učení z příkazové řádky (jinak tlačítko Naučit) |
 | `uv run pytest` | testy Python části |
 
-Backend se ke službě připojuje na `http://127.0.0.1:8100` (proměnná `ML_URL`). Model, normalizace a hranice jsou v `data/model/` a po restartu služby se načtou.
+Backend se ke službě připojuje na `http://127.0.0.1:8100` (proměnná `ML_URL`). Model, nastavení, normalizace a hranice jsou v `data/model/` a po restartu služby se načtou.
 
-### Jak síť funguje
+### Jak detektor funguje (současná verze)
 
-- **Vstup** má 305 čísel: okno 60 s pěti veličin (otáčky, tlak, proud, teplota, RMS) a pro každou veličinu kolísání za posledních 15 s.
-  - Tlak, proud a RMS se převádějí na `log(x + c)`, kde c je nad šumem snímače: 0,1 bar, 0,5 A a 0,1 mm/s.
-  - Normalizace se počítá z trénovací části: od hodnoty se odečte průměr a výsledek se vydělí směrodatnou odchylkou.
-- **Autoencoder**: 305 → 128 → 32 → 8 → 32 → 128 → 305, učení 40 průchodů s pevným seedem 42.
-- **Data pro učení**: 8 h zdravého provozu se seedem 101, rozdělená na 16 úseků po 30 min. 12 úseků slouží k učení a 4 k určení hranice. Úseky se vybírají tak, aby obě části obsahovaly stání, rozjezd, všechna pásma otáček a ustálený běh na 1800 ot/min.
-- **Skóre** je průměr 10 chyb: chyba hodnot a chyba kolísání pro každou z 5 veličin. Kolísání má stejnou váhu jako hodnoty.
-- **Hranice** je 99,9. percentil skóre na odložené části. Hlášení začne po 3 s nad hranicí a skončí po 10 s pod ní.
-- **Z-score pro srovnání** počítá průměr a odchylku za posledních 5 min. Hlásí, když je hodnota dál než 4 odchylky, se stejným zpožděním hlášení jako síť.
+- **Vstup:** okno 60 s pěti veličin (otáčky, tlak, proud, teplota, RMS). Tlak, proud a RMS se převádějí na `log(x + c)`, kde c je nad šumem snímače: 0,1 bar, 0,5 A a 0,1 mm/s. Normalizace se počítá z trénovací části: od hodnoty se odečte průměr a výsledek se vydělí směrodatnou odchylkou.
+- **Zakrývání:** síť (300 + 5 → 128 → 32 → 8 → 32 → 128 → 300) dostane okno, ve kterém je jedna veličina zakrytá, a k tomu informaci, která to je. Zakrytou veličinu má dopočítat z ostatních.
+  - Při hlídání se postupně zakryje každá z pěti veličin a odhad se porovná s měřením.
+  - U teploty zůstává vidět prvních 15 s okna, protože teplota závisí na delší minulosti.
+  - Díky zakrývání si síť měřenou hodnotu nemůže „opsat“.
+- **Kolísání** (log směrodatné odchylky rozdílů za posledních 15 s) do sítě nejde. Porovnává se přímo se zdravým rozpětím: od nejmenší po největší hodnotu z odložené části, s rezervou 1,5× na obě strany.
+- **Hranice:** zvlášť pro každou veličinu a zvlášť pro ustálený provoz a pro změnu otáček. Režim se určuje jen z naměřených otáček v okně (rozdíl max − min nad 50 ot/min znamená změnu).
+  - Hranice je 99,9. percentil odchylky na odložené části × rezerva 3. Rezerva je určená na vývojových zdravých datech.
+  - **Skóre** je největší poměr odchylky k její hranici, takže hranice je 1. Podíl veličin se počítá ze stejných poměrů.
+- **Data pro učení:** 24 h zdravého provozu se seedem 101, tedy 48 úseků po 30 min. Na hranice jde každý 4. úsek. Obě části obsahují stání, rozjezd, všechna pásma otáček a ustálený běh na 1800 ot/min. Učení má 40 průchodů s pevným seedem 42 a trvá asi 40 s, celé „Naučit“ i s generováním asi minutu.
+- **Hlášení** začne po 3 s nad hranicí a skončí po 10 s pod ní.
+- **Z-score pro srovnání** počítá průměr a odchylku za posledních 5 min. Hlásí, když je hodnota dál než 4 odchylky, se stejným zpožděním hlášení.
 
-### Výsledky testu
+### Ladění na vývojových datech (seedy 501, 502, 505)
 
-Hranice je 0,214. Test se spouští příkazem `uv run python -m anomaly.evaluate`, data mají seedy jiné než učení. Hranice ani síť se podle testu nijak neladily.
+Ladilo se po jednom kroku. Učení vždy na seedu 101, testovací seedy se při ladění nepoužívaly. Sloupce se seedem 505 jsou poruchy na plnou sílu a počítají se jen poruchy zachycené **během poruchy**, v závorce je medián zpoždění.
 
-**Plané poplachy, zdravý provoz (seed 202, 8 h):**
+| krok | plané/h (501) | špička | ložisko | ucpané sání | zamrzlý senzor | síla 50–100 % (502) |
+| --- | --- | --- | --- | --- | --- | --- |
+| první verze | 0,25 | 8 z 8 (2 s) | 0 z 13 | 1 z 8 (480 s) | 10 z 16 (34 s) | 19 z 41 |
+| 1: kolísání zvlášť (rozpětí 0,05.–99,95. percentil) | 1,75 | 8 z 8 (2 s) | 0 z 13 | 3 z 8 (135 s) | 16 z 16 (13 s) | 25 z 41 |
+| 1b: širší rozpětí kolísání (min–max, rezerva 1,5×) | 0,25 | 8 z 8 (2 s) | 0 z 13 | 2 z 8 (112 s) | 16 z 16 (14 s) | 23 z 41 |
+| 2: zakrývání | 0,25 | 8 z 8 (2 s) | 0 z 13 | 2 z 8 (113 s) | 16 z 16 (14 s) | 23 z 41 |
+| 3: hranice po veličinách a režimech | 0,75 | 8 z 8 (2 s) | 11 z 13 (26 s) | 6 z 8 (26 s) | 16 z 16 (14 s) | 36 z 41 |
+| 4: 24 h dat pro učení | 1,63 | 8 z 8 (2 s) | 13 z 13 (19 s) | 5 z 8 (16 s) | 16 z 16 (14 s) | 39 z 41 |
+| 4 + rezerva hranic 2× | 0,38 | 8 z 8 (2 s) | 13 z 13 (23 s) | 5 z 8 (21 s) | 16 z 16 (14 s) | 39 z 41 |
+| **4 + rezerva hranic 3× (vybráno)** | **0,00** | 8 z 8 (2 s) | 13 z 13 (26 s) | 6 z 8 (26 s) | 16 z 16 (14 s) | 38 z 41 |
+
+Co který krok přinesl:
+
+- **Krok 1** vyřešil zamrzlý senzor. Úzké rozpětí ale dělalo plané poplachy, protože kolísání odhadnuté ze 14 rozdílů samo občas vybočí. Krok 1b rozpětí rozšířil.
+- **Krok 2** sám na výsledku nic nezměnil, ale dopočítané hodnoty se u poruch odchylovaly 20 až 40× víc než u zdravých dat. Brzdila je jen společná hranice, kterou určovala zastavení stroje.
+- **Krok 3** to uvolnil: ložisko a sání se začala hlásit během poruchy.
+- **Krok 4** zlepšil detekci, ale hranice byly s více daty příliš těsné. Rezerva 3× je určená na vývojových zdravých datech.
+- Ve vybrané verzi chybí na seedu 505:
+  - 2 ucpaná sání **na stojícím stroji**: bez průtoku se nedají poznat,
+  - 0 ložisek, ale v kroku 3 chyběla 2 ložiska při nízkých otáčkách (345 a 456–689 ot/min).
+
+### Závěrečný test (seedy 606, 707, 808, spuštěný jednou)
+
+Seedy 202, 303 a 404 z první verze už jsme viděli a rozhodovali se podle nich, proto je závěrečný test na nových seedech. U současné verze je model naučený přes tlačítko Naučit. První verze je pro srovnání naučená na stejném seedu 101 a vyhodnocená na stejných datech. Počty jsou poruchy zachycené **během poruchy**, v závorce kolik dalších se ohlásilo až po opravě.
+
+**Plané poplachy, zdravý provoz (seed 606, 8 h):**
 
 | | plané poplachy | za hodinu |
 | --- | --- | --- |
-| síť | 2 | 0,25 |
-| z-score | 34 | 4,26 |
+| současná verze | 0 | **0,00** |
+| první verze | 2 | 0,25 |
+| z-score | 24 | 3,01 |
 
-**Poruchy na plnou sílu (seed 404, 8 h).** Číslo udává, kolik poruch bylo zachyceno **během poruchy**. V závorce je, kolik dalších se ohlásilo až po opravě, kdy hodnoty skočí zpátky. U špičky, která trvá jen 2 až 3 s, je hlášení po jejím konci normální, protože zůstává v okně, a proto se počítá do zachycených.
+**Poruchy na plnou sílu (seed 808, 8 h):**
 
-| porucha | síť, za běhu | síť, stojící stroj | z-score, za běhu | z-score, stojící stroj |
+| porucha | současná verze, běh | současná verze, stání | první verze, běh | první verze, stání | z-score, běh | z-score, stání |
+| --- | --- | --- | --- | --- | --- | --- |
+| špička | 7 z 7 (2 s) | 2 z 2 | 7 z 7 | 2 z 2 | 4 z 7 | 0 z 2 |
+| ložisko | **9 z 9** (28 s) | 1 z 1 | 1 z 9 (+8 po opravě) | 1 z 1 | 8 z 9 (21 s) | 1 z 1 |
+| ucpané sání | **6 z 6** (28 s) | 1 z 2 | 0 z 6 (+4 po opravě) | 0 z 2 (+1) | 4 z 6 (+1) | 1 z 2 |
+| zamrzlý senzor | **12 z 12** (14 s) | 3 z 3 | 6 z 12 (+2) | 3 z 3 | 5 z 12 (+6) | 0 z 3 (+2) |
+
+**Poruchy se silou 50 až 100 % (seed 707, 8 h):**
+
+| porucha | současná verze, běh | současná verze, stání | první verze, běh | z-score, běh |
 | --- | --- | --- | --- | --- |
-| špička | 10 z 11 (1 překrytá předchozím hlášením) | 7 z 7 | 6 z 11 | 2 z 7 |
-| ložisko | **0 z 10** (+10 až po opravě) | 0 z 1 | 5 z 10 (+2 po opravě), medián 15 s | 0 z 1 |
-| ucpané sání | **0 z 8** (+6 po opravě) | – | 4 z 8 (+3 po opravě) | – |
-| zamrzlý senzor | 3 z 9 (+4 po opravě) | 1 z 1 (20 s) | 2 z 9 (+5 po opravě) | 0 z 1 (+1 po opravě) |
+| špička | 16 z 16 (2 s) | 1 z 1 | 16 z 16 | 9 z 16 |
+| ložisko | 12 z 12 (46 s) | 1 z 1 | 0 z 12 (+8 po opravě) | 9 z 12 (+1) |
+| ucpané sání | 9 z 10 (53 s) | – | 0 z 10 (+8 po opravě) | 5 z 10 (+4) |
+| zamrzlý senzor | 7 z 7 (15 s) | 2 z 2 | 6 z 7 (+1) | 3 z 7 (+3) |
 
-**Poruchy se silou 50 až 100 % (seed 303, 8 h), síť:**
+Hlášení, která jen doznívají po opravě: současná verze 3 a 0 (seed 707, 808), první verze 2 a 1, z-score 18 a 18. Současná verze měla v datech s poruchami 0 planých hlášení, z-score 1.
 
-| porucha | za běhu | z toho po opravě |
-| --- | --- | --- |
-| špička | 8 z 9 | (špička je krátká, viz výše) |
-| ložisko | 8 z 13 | všech 8 až po opravě |
-| ucpané sání | 10 z 12 | všech 10 až po opravě |
-| zamrzlý senzor | 6 z 6 | 1 po opravě |
+**Cíl ze zadání je na nových datech splněný.** Všechny čtyři poruchy při plné síle za běhu stroje jsou zachycené během poruchy (34 z 34) a plané poplachy jsou 0 za hodinu. Jediná nezachycená porucha na plnou sílu je ucpané sání na stojícím stroji (1 ze 2), které se bez průtoku poznat nedá.
 
-Na stojícím stroji běžely 2 špičky (obě zachycené) a 1 ucpané sání (nezachycené).
+Omezení:
 
-Hlášení po opravě, která jen doznívají (do 15 min po konci poruchy):
-
-| sada | síť | z-score |
-| --- | --- | --- |
-| seed 303 | 2 | 25 |
-| seed 404 | 3 | 22 |
-
-**Cíl ze zadání není splněný.**
-
-- Plané poplachy splněné jsou: síť má 0,25 za hodinu, cíl je nejvýš 1.
-- Ze čtyř poruch při plné síle síť během poruchy spolehlivě pozná jen špičku. Zamrzlý senzor pozná jen občas a ložisko ani ucpané sání vůbec.
-
-Proč to tak vyšlo (zjištěno na samostatné vývojové sadě, seed 505, ne na testovacích datech):
-
-1. **Síť umí složit i neobvyklé okno.** U zamrzlého senzoru má na vstupu normalizované kolísání teploty −11,2 a složí ho jako −10,3. Odchylka tak zůstane malá. Podobně částečně „opisuje“ nižší tlak a vyšší RMS.
-2. **Hranici určují zastavení stroje.** Nejvyšší skóre zdravých dat mají okna, ve kterých stroj zastavuje, protože proud skočí z ~18 A na 0. V 8 hodinách jsou jen asi 4 zastavení. Skóre poruch se drží kolem 0,02 až 0,15, tedy pod hranicí 0,214.
+- Ložisko při nízkých otáčkách (pod ~700 ot/min) dává slabý signál. Na vývojových datech v kroku 3 se 2 taková ložiska nezachytila.
+- Na vývojových zdravých datech mělo nejhorší plané hlášení před rezervou poměr 2,75. Rezerva 3× tak má odstup jen asi 10 %.

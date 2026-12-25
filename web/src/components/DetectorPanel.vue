@@ -47,7 +47,7 @@ async function train() {
       <strong :class="{ alarm: result.alarm }">{{ result.alarm ? 'anomálie' : 'normální provoz' }}</strong>
     </p>
     <p v-else-if="detector?.state === 'collecting'" class="hint muted">Čekám na 60 s souvislých dat.</p>
-    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Naučení trvá asi půl minuty, poruchy se během něj zamknou.</p>
+    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Naučení trvá asi minutu, poruchy se během něj zamknou.</p>
 
     <p v-if="detector?.error" class="error">{{ detector.error }}</p>
     <p v-if="startError" class="error">{{ startError }}</p>

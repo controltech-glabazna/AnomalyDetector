@@ -93,6 +93,16 @@ def choose_split(speed: np.ndarray, temperature: np.ndarray) -> Split:
     if n_blocks < VALIDATION_BLOCKS + 4:
         raise SplitError(f"Málo dat: {n_blocks} úseků po 30 min, potřeba aspoň {VALIDATION_BLOCKS + 4}.")
     all_blocks = list(range(n_blocks))
+    if n_blocks > 16:
+        # delší data (např. 24 h = 48 úseků): kombinací je příliš mnoho, každý 4. úsek jde na hranici
+        # (4 možná posunutí), takže hranice pokrývá celou dobu rovnoměrně
+        for offset in range(4):
+            val = [b for b in all_blocks if b % 4 == offset]
+            train = [b for b in all_blocks if b % 4 != offset]
+            val_cov, train_cov = coverage(speed, temperature, val), coverage(speed, temperature, train)
+            if coverage_ok(val_cov) and coverage_ok(train_cov):
+                return Split(train, val, train_cov, val_cov)
+        raise SplitError(f"Data nejdou rozdělit tak, aby obě části obsahovaly všechny režimy (celkem: {coverage(speed, temperature, all_blocks)}).")
     for val in combinations(all_blocks, VALIDATION_BLOCKS):
         train = [b for b in all_blocks if b not in val]
         val_cov = coverage(speed, temperature, list(val))

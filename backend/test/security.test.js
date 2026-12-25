@@ -10,7 +10,7 @@ let backend;
 
 before(async () => {
   // simulátor neběží, na spojení s ním tady nezáleží
-  backend = await startBackend({ port: 0, opcuaUrl: 'opc.tcp://127.0.0.1:4879/UA/PumpSimulator', reconnectDelayMs: 60000 });
+  backend = await startBackend({ port: 0, anomalyLogFile: null, opcuaUrl: 'opc.tcp://127.0.0.1:4879/UA/PumpSimulator', reconnectDelayMs: 60000 });
 });
 
 after(async () => {

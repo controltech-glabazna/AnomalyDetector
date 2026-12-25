@@ -168,6 +168,10 @@ class Analysis:
     ratios: np.ndarray  # (N, 5) poměr každé veličiny k její hranici
     contributions: np.ndarray  # (N, 5) podíl veličin na odchylce
     regime: np.ndarray  # (N,)
+    value_ratios: np.ndarray  # (N, 5) poměr odchylky hodnot k hranici
+    volatility_ratios: np.ndarray | None  # (N, 5) poměr kolísání k jeho zdravému rozpětí (když se hodnotí zvlášť)
+    value_direction: np.ndarray  # (N, 5) +1 = naměřeno nad odhadem, -1 = pod odhadem
+    volatility_low: np.ndarray  # (N, 5) True = kolísání pod zdravým rozpětím (např. zamrzlý snímač)
     expected: np.ndarray | None = None  # (N, 60, 5) odhad hodnot v jednotkách
 
 
@@ -189,6 +193,7 @@ def analyze(model: Autoencoder, normalizer: Normalizer, config: dict, thresholds
         value_ratios = E / thr
         score = value_ratios.max(axis=1)
 
+    vol_ratios = None
     if config["volatility"] == "separate":
         vol_ratios = volatility_ratio(prepared.vols, thresholds["volatility_band"])
         ratios = np.maximum(value_ratios, vol_ratios)
@@ -201,7 +206,18 @@ def analyze(model: Autoencoder, normalizer: Normalizer, config: dict, thresholds
         ratios = value_ratios
         contributions = ratios / np.maximum(ratios.sum(axis=1, keepdims=True), 1e-12)
 
+    # směr odchylky hodnot: průměr (naměřeno - odhad) na místech, která síť odhadovala
+    n = len(recon)
+    diff = (prepared.net_input[:, :VALUES_SIZE] - recon).reshape(n, N_Q, WINDOW)
+    weights = MASKS.reshape(N_Q, N_Q, WINDOW)[np.arange(N_Q), np.arange(N_Q)]  # (5, 60) odhadovaná místa
+    value_direction = np.where((diff * weights).sum(axis=2) >= 0, 1, -1)
+    if "volatility_band" in thresholds:
+        volatility_low = prepared.vols < np.asarray(thresholds["volatility_band"]["lo"])
+    else:
+        volatility_low = np.zeros((n, N_Q), dtype=bool)
+
     expected = None
     if with_expected:
         expected = inverse_transform(normalizer.values_from_vectors(recon))
-    return Analysis(score, ratios, contributions, prepared.regime, expected)
+    return Analysis(score, ratios, contributions, prepared.regime, value_ratios, vol_ratios,
+                    value_direction, volatility_low, expected)

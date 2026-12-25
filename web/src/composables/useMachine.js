@@ -11,6 +11,27 @@ const CLIENT_STALE_MS = 4000; // když 4 s nepřijde záznam, data nejsou aktuá
 // grafy sledují `revision`, které se zvýší při každé změně
 const history = [];
 const revision = ref(0);
+// výsledky detektoru za 30 min (skóre, hlášení sítě a z-score, odhad veličin); stejně jako historie
+const detectionHistory = [];
+const detectionRevision = ref(0);
+
+// „Ukázat skutečnou poruchu“: zvlášť pro každé okno prohlížeče, pamatuje si ho prohlížeč
+function loadShowTruth() {
+  try {
+    return localStorage.getItem('showTruth') !== 'false';
+  } catch {
+    return true;
+  }
+}
+const showTruth = ref(loadShowTruth());
+function setShowTruth(value) {
+  showTruth.value = value;
+  try {
+    localStorage.setItem('showTruth', String(value));
+  } catch {
+    // bez úložiště prohlížeče se volba jen nezapamatuje
+  }
+}
 
 const state = reactive({
   wsConnected: false,
@@ -18,6 +39,7 @@ const state = reactive({
   lastRecord: null,
   waveform: null, // { t, samples }
   detection: null, // poslední výsledek sítě (skóre, hranice, podíly, z-score)
+  anomalyLog: null, // seznam anomálií, skutečné poruchy a srovnání se z-score
   lastRecordAt: 0, // kdy záznam přišel (hodiny prohlížeče)
   now: Date.now(), // tiká každou sekundu (časové okno grafů, „před X s“)
 });
@@ -53,6 +75,16 @@ function pushRecord(record) {
   if (drop) history.splice(0, drop);
 }
 
+function pushDetection(entry) {
+  const last = detectionHistory[detectionHistory.length - 1];
+  if (last && entry.t <= last.t) return;
+  detectionHistory.push(entry);
+  const oldest = entry.t - HISTORY_MS;
+  let drop = 0;
+  while (drop < detectionHistory.length && detectionHistory[drop].t < oldest) drop++;
+  if (drop) detectionHistory.splice(0, drop);
+}
+
 function handleMessage(message) {
   switch (message.type) {
     case 'snapshot':
@@ -61,6 +93,10 @@ function handleMessage(message) {
       state.status = message.status;
       state.waveform = message.waveform;
       state.detection = message.detection ?? null;
+      state.anomalyLog = message.anomalyLog ?? null;
+      detectionHistory.length = 0;
+      for (const entry of message.detectionHistory ?? []) pushDetection(entry);
+      detectionRevision.value++;
       state.lastRecord = history[history.length - 1] ?? null;
       // snapshot je historie, ne nové měření; aktuálnost určí až příští záznam
       state.lastRecordAt = message.status.dataStale ? 0 : Date.now();
@@ -78,6 +114,18 @@ function handleMessage(message) {
       break;
     case 'detection':
       state.detection = message.result;
+      pushDetection(message.entry);
+      detectionRevision.value++;
+      break;
+    case 'anomalyLog':
+      state.anomalyLog = message.anomalyLog;
+      break;
+    case 'demoReset':
+      // nová ukázka: prázdný seznam, srovnání i grafy detektoru
+      state.anomalyLog = message.anomalyLog;
+      state.detection = null;
+      detectionHistory.length = 0;
+      detectionRevision.value++;
       break;
     case 'trainResult':
       trainResolve?.({ ok: message.ok, error: message.error });
@@ -123,6 +171,11 @@ function startTraining() {
   });
 }
 
+/** „Nová ukázka“: backend vyčistí seznam anomálií a grafy detektoru (starý soubor přejmenuje). */
+function startNewDemo() {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'newDemo' }));
+}
+
 // --- odvozené stavy ---
 
 /** Proč data nejsou aktuální (null = jsou živá). */
@@ -144,5 +197,8 @@ export function useMachine() {
       state.now = Date.now();
     }, 1000);
   }
-  return { state, history, revision, sendCommand, startTraining, staleReason, isLive, canControl };
+  return {
+    state, history, revision, detectionHistory, detectionRevision, sendCommand, startTraining, startNewDemo,
+    showTruth, setShowTruth, staleReason, isLive, canControl,
+  };
 }

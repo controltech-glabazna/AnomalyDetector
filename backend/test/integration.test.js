@@ -36,7 +36,7 @@ async function command(tag, value) {
 
 before(async () => {
   sim = await startServer({ port: SIM_PORT, seed: 1, tickMs: 0 }); // kroky voláme sami
-  backend = await startBackend({ port: 0, opcuaUrl: SIM_URL, reconnectDelayMs: 500, watchdogMs: 60000 });
+  backend = await startBackend({ port: 0, anomalyLogFile: null, opcuaUrl: SIM_URL, reconnectDelayMs: 500, watchdogMs: 60000 });
   ws = new WebSocket(`ws://localhost:${backend.port}/ws`);
   ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
   await new Promise((r) => ws.once('open', r));

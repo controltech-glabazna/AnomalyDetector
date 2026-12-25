@@ -207,6 +207,17 @@ Podíl veličin je nápověda, kde hledat, ne diagnóza. Text na stránce to nes
 
 Seznam anomálií a skutečné začátky poruch ukládá backend do souboru v `data/`. Databáze není.
 
+Upřesnění (rozhodnuto při stavbě bloku 4):
+
+- Stránky Stroj a Anomálie se přepínají záložkami v hlavičce (`/#/stroj`, `/#/anomalie`), bez Vue Routeru. Každou jde otevřít v samostatném okně.
+- Graf skóre má logaritmickou osu (výchozí 0,1 až 10, rozšíří se nahoru), hranici 1 jako přerušovanou čáru a podbarvené úseky s hlášením. Pod ním je časová osa: Síť, Z-score a Porucha (skutečnost ze simulátoru, detektor ji nevidí).
+- U každé veličiny je v jednom grafu naměřená hodnota a odhad sítě (ze zakrývání).
+- Popis odchylky je věta o tom, čeho se týká (např. „vibrace jsou vyšší, než odpovídá otáčkám“, „teplota přestala kolísat“), ne určení poruchy.
+- Seznam anomálií je v `data/anomaly-log.json` spolu se skutečnými poruchami. Výsledek hlášení: opravdová porucha (se zpožděním), až po opravě, doznívání po opravě, planý poplach (stejná pravidla jako test).
+- Srovnání se z-score: hlášení podle výsledku, zachycené poruchy „x z n“, medián zpoždění. Porucha, která ještě běží a detektor ji nehlásí, se do „x z n“ započítá až 60 s po svém konci, nebo hned, jak ji detektor zachytí. Porucha, která začne během už běžícího hlášení, je překrytá a do úspěšnosti se nepočítá.
+- Přepínač „Ukázat skutečnou poruchu“ (výchozí zapnuto, pamatuje si ho každé okno zvlášť) skryje řádek Porucha, sloupec Výsledek a panel srovnání.
+- Tlačítko „Nová ukázka“ s potvrzením vyčistí seznam anomálií, srovnání i grafy detektoru. Starý soubor se nemaže, přejmenuje se na `anomaly-log-RRRRMMDD-HHMMSS.json`. Naučený model zůstává.
+
 ### Hotovo, když
 
 - [ ] stránky Stroj a Anomálie jdou otevřít vedle sebe ve dvou oknech

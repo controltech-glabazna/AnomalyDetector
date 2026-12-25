@@ -1,0 +1,201 @@
+<script setup>
+// Graf skóre anomálie za 30 minut.
+// - logaritmická osa: normální provoz (~0,3) i porucha (5 až 30) jsou vidět zároveň, hranice 1 je uprostřed
+// - výchozí rozsah 0,1 až 10, rozšíří se nahoru, jen když ho skóre překročí
+// - hranice 1 = přerušovaná čára, úseky s hlášením sítě = podbarvené pozadí přes celou výšku
+// - když detektor sbírá data (výpadek), je v grafu mezera
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import uPlot from 'uplot';
+import { useMachine } from '../composables/useMachine.js';
+import { buildTimeData, cssVar, formatNumber, formatTime } from '../charts/helpers.js';
+
+const props = defineProps({
+  height: { type: Number, default: 155 },
+  axisSize: { type: Number, default: 80 }, // šířka osy Y (stejná jako popisky časové osy pod grafem)
+});
+
+const WINDOW_S = 30 * 60;
+const MIN_SCORE = 0.1; // nejnižší zobrazené skóre (log osa nezobrazí nulu)
+const { state, detectionHistory, detectionRevision } = useMachine();
+const container = ref(null);
+const readout = ref('');
+let plot = null;
+let resizeObserver = null;
+
+const nowSeconds = () => state.now / 1000;
+
+/** Úseky, kdy platilo hlášení sítě: [[od, do], ...] v sekundách. */
+function alarmIntervals() {
+  const out = [];
+  let start = null;
+  let previous = null;
+  for (const e of detectionHistory) {
+    const t = e.t / 1000;
+    const gap = previous !== null && t - previous > 2.5;
+    if (start !== null && (!e.alarm || gap)) {
+      out.push([start, previous]);
+      start = null;
+    }
+    if (e.alarm && start === null) start = t;
+    previous = t;
+  }
+  if (start !== null) out.push([start, previous]);
+  return out;
+}
+
+function data() {
+  const clamped = detectionHistory.map((e) => ({ t: e.t, score: e.score == null ? null : Math.max(e.score, MIN_SCORE) }));
+  return buildTimeData(clamped, ['score']);
+}
+
+/** Kreslení hranice a podbarvení přímo do plátna grafu (uPlot hook). */
+function drawOverlay(u) {
+  const ctx = u.ctx;
+  const { left, top, width, height } = u.bbox;
+  ctx.save();
+  // podbarvení úseků s hlášením
+  ctx.fillStyle = cssVar('--chart-alarm-band');
+  for (const [from, to] of alarmIntervals()) {
+    const x0 = Math.max(left, u.valToPos(from, 'x', true));
+    const x1 = Math.min(left + width, u.valToPos(to + 1, 'x', true));
+    if (x1 > x0) ctx.fillRect(x0, top, x1 - x0, height);
+  }
+  // hranice 1
+  const y = u.valToPos(1, 'y', true);
+  ctx.strokeStyle = cssVar('--chart-threshold');
+  ctx.lineWidth = 2 * devicePixelRatio;
+  ctx.setLineDash([8 * devicePixelRatio, 6 * devicePixelRatio]);
+  ctx.beginPath();
+  ctx.moveTo(left, y);
+  ctx.lineTo(left + width, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+onMounted(() => {
+  const axisStyle = {
+    stroke: cssVar('--chart-text'),
+    grid: { stroke: cssVar('--chart-grid'), width: 1 },
+    ticks: { stroke: cssVar('--chart-axis'), width: 1 },
+    font: '13px system-ui, sans-serif',
+  };
+  plot = new uPlot(
+    {
+      width: container.value.clientWidth,
+      height: props.height,
+      padding: [8, 12, 0, 0],
+      legend: { show: false },
+      cursor: { points: { size: 8 }, drag: { x: false, y: false } },
+      scales: {
+        x: { time: true, range: () => [nowSeconds() - WINDOW_S, nowSeconds()] },
+        y: {
+          distr: 3, // logaritmická osa
+          log: 10,
+          range: (u, min, max) => [MIN_SCORE, Math.max(10, 10 ** Math.ceil(Math.log10(Math.max(max ?? 1, 1))))],
+        },
+      },
+      axes: [
+        {
+          ...axisStyle,
+          space: 70,
+          size: 28,
+          values: (u, ticks) => ticks.map((t) => new Date(t * 1000).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })),
+        },
+        {
+          ...axisStyle,
+          size: props.axisSize,
+          // jen přehledné hodnoty 0,1 0,2 0,5 1 2 5 10 20 50 ...
+          splits: (u, axisIdx, min, max) => {
+            const out = [];
+            for (let p = Math.floor(Math.log10(min)); p <= Math.ceil(Math.log10(max)); p++) {
+              for (const m of [1, 2, 5]) {
+                const v = m * 10 ** p;
+                if (v >= min * 0.999 && v <= max * 1.001) out.push(v);
+              }
+            }
+            return out;
+          },
+          values: (u, ticks) => ticks.map((v) => formatNumber(v, v < 1 ? 1 : 0)),
+        },
+      ],
+      series: [{}, { label: 'Skóre', stroke: cssVar('--chart-score'), width: 2, spanGaps: false, points: { show: false } }],
+      hooks: {
+        draw: [drawOverlay],
+        setCursor: [
+          (u) => {
+            const idx = u.cursor.idx;
+            const t = idx == null ? null : u.data[0][idx];
+            const v = idx == null ? null : u.data[1][idx];
+            readout.value = t == null || v == null ? '' : `${formatTime(t * 1000)}  skóre ${formatNumber(v, 2)}`;
+          },
+        ],
+      },
+    },
+    data(),
+    container.value,
+  );
+  resizeObserver = new ResizeObserver(() => plot.setSize({ width: container.value.clientWidth, height: props.height }));
+  resizeObserver.observe(container.value);
+});
+
+watch([detectionRevision, () => state.now], () => plot?.setData(data()));
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  plot?.destroy();
+});
+</script>
+
+<template>
+  <div class="head">
+    <span class="keys">
+      <span class="key"><span class="swatch line"></span>skóre</span>
+      <span class="key"><span class="swatch dash"></span>hranice 1</span>
+      <span class="key"><span class="swatch band"></span>hlášení anomálie</span>
+    </span>
+    <span class="readout">{{ readout }}</span>
+  </div>
+  <div ref="container" class="plot"></div>
+</template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 1.5em;
+  font-size: 0.9rem;
+}
+.keys {
+  display: flex;
+  gap: 16px;
+  color: var(--color-text-muted);
+}
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.swatch {
+  width: 18px;
+  height: 0;
+}
+.swatch.line {
+  border-top: 2px solid var(--chart-score);
+}
+.swatch.dash {
+  border-top: 2px dashed var(--chart-threshold);
+}
+.swatch.band {
+  height: 12px;
+  background: var(--chart-alarm-band);
+  border: 1px solid var(--lane-net);
+}
+.readout {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.plot {
+  width: 100%;
+}
+</style>

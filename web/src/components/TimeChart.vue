@@ -15,10 +15,12 @@ const props = defineProps({
   defaultRange: { type: Array, required: true },
   decimals: { type: Number, default: 1 },
   height: { type: Number, default: 140 },
+  /** jiný zdroj záznamů než historie stroje (funkce vracející array záznamů s t v ms) */
+  source: { type: Function, default: null },
 });
 
 const WINDOW_S = 30 * 60;
-const { state, history, revision } = useMachine();
+const { state, history, revision, detectionRevision } = useMachine();
 const container = ref(null);
 const readout = ref(''); // hodnota pod kurzorem
 let plot = null;
@@ -83,7 +85,7 @@ function makeOptions(width) {
 }
 
 function data() {
-  return buildTimeData(history, props.series.map((s) => s.key));
+  return buildTimeData(props.source ? props.source() : history, props.series.map((s) => s.key));
 }
 
 onMounted(() => {
@@ -93,7 +95,7 @@ onMounted(() => {
 });
 
 // nová data nebo posun času -> překreslit
-watch([revision, () => state.now], () => plot?.setData(data()));
+watch([revision, detectionRevision, () => state.now], () => plot?.setData(data()));
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();

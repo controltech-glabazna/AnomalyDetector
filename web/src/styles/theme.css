@@ -46,4 +46,14 @@
   --chart-rms: #9887ef;
   --chart-crest: #e24d8b;
   --chart-waveform: #9887ef;
+
+  /* grafy: stránka Anomálie */
+  --chart-score: #efefef; /* skóre anomálie */
+  --chart-expected: #9c9c9c; /* odhad sítě (přerušovaná čára) */
+  --chart-threshold: #fbb315; /* hranice 1 */
+  --chart-alarm-band: rgba(220, 60, 61, 0.22); /* úsek s hlášením sítě */
+  --lane-net: #dc3c3d; /* časová osa: hlášení sítě */
+  --lane-zscore: #f18a59; /* časová osa: hlášení z-score */
+  --lane-fault: #9887ef; /* časová osa: skutečná porucha ze simulátoru */
+  --lane-empty: #232323;
 }

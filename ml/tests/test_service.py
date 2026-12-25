@@ -42,6 +42,12 @@ def test_score_accepts_exactly_five_quantities(client):
     assert set(body["expected"]) == set(QUANTITIES)
     assert set(body["ratios"]) == set(QUANTITIES)
     assert body["score"] == pytest.approx(max(body["ratios"].values()))  # skóre = největší poměr
+    # podrobnosti pro popis odchylky: poměr hodnot, poměr kolísání a směr u každé veličiny
+    assert set(body["details"]) == set(QUANTITIES)
+    for d in body["details"].values():
+        assert d["direction"] in ("above", "below")
+        assert d["volatility"] in ("low", "high")
+        assert d["valueRatio"] >= 0 and d["volatilityRatio"] >= 0
     assert abs(sum(body["contributions"].values()) - 1) < 1e-6
     assert body["threshold"] == 1.0
 

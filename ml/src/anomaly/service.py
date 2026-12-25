@@ -147,6 +147,16 @@ class Service:
             "expectedWindow": {name: expected[:, i].round(4).tolist() for i, name in enumerate(QUANTITIES)},
             "contributions": {name: float(contributions[i]) for i, name in enumerate(QUANTITIES)},
             "ratios": {name: float(result.ratios[0, i]) for i, name in enumerate(QUANTITIES)},
+            # podrobnosti pro popis odchylky na webu (čeho se týká, ne co je za poruchu)
+            "details": {
+                name: {
+                    "valueRatio": float(result.value_ratios[0, i]),
+                    "volatilityRatio": float(result.volatility_ratios[0, i]) if result.volatility_ratios is not None else None,
+                    "direction": "above" if result.value_direction[0, i] > 0 else "below",
+                    "volatility": "low" if result.volatility_low[0, i] else "high",
+                }
+                for i, name in enumerate(QUANTITIES)
+            },
             "regime": "change" if result.regime[0] else "steady",
             "zscore": z,
         }

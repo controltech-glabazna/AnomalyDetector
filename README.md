@@ -200,3 +200,112 @@ Omezení:
 
 - Ložisko při nízkých otáčkách (pod ~700 ot/min) dává slabý signál. Na vývojových datech v kroku 3 se 2 taková ložiska nezachytila.
 - Na vývojových zdravých datech mělo nejhorší plané hlášení před rezervou poměr 2,75. Rezerva 3× tak má odstup jen asi 10 %.
+
+## Blok 4: stránka Anomálie
+
+Stránky **Stroj** a **Anomálie** se přepínají záložkami v hlavičce. Každou jde otevřít v samostatném okně: http://localhost:5180/#/stroj a http://localhost:5180/#/anomalie.
+
+Co je na stránce Anomálie:
+
+- **Stav** ukazuje „Normální provoz“, „Anomálie“ (od kdy, skóre) nebo stav detektoru (Nenaučeno, Učení, Sbírám data, Chyba). U anomálie je věta o tom, čeho se odchylka týká.
+- **Skóre anomálie za 30 min** má logaritmickou osu a hranici 1 jako přerušovanou čáru. Úseky s hlášením jsou podbarvené červeně.
+- Pod skóre je **časová osa**: kdy hlásila síť, kdy z-score a kdy opravdu běžela porucha. Skutečná porucha je ze simulátoru a slouží jen k vyhodnocení, detektor ji nevidí.
+- **Naměřeno a odhad sítě:** u každé veličiny naměřená hodnota (plná čára) a odhad sítě, která danou veličinu nevidí (přerušovaná čára).
+- **Co se nejvíc liší** ukazuje podíl veličin na odchylce a popis, například „vibrace jsou vyšší, než odpovídá otáčkám“ nebo „teplota přestala kolísat“. Je to nápověda, kde hledat, ne určení poruchy.
+- **Seznam anomálií** obsahuje začátek, trvání, hlavní veličinu, popis a výsledek. Výsledek je jeden z těchto:
+  - opravdová porucha (se zpožděním),
+  - až po opravě,
+  - doznívání po opravě,
+  - planý poplach.
+- **Srovnání se z-score** ukazuje u obou detektorů:
+  - hlášení podle výsledku,
+  - zachycené poruchy „x z n“: běžící porucha se započítá, až ji detektor zachytí, nebo 60 s po svém konci,
+  - medián zpoždění,
+  - překryté poruchy, které se do úspěšnosti nepočítají.
+- **Ukázat skutečnou poruchu** je přepínač, výchozí stav zapnuto. Vypnutý skryje řádek Porucha, sloupec Výsledek a panel srovnání, třeba když publikum hádá samo.
+- **Nová ukázka** (s potvrzením) vyčistí seznam, srovnání a grafy detektoru. Starý seznam zůstane v `data/anomaly-log-RRRRMMDD-HHMMSS.json`. Naučený model zůstává.
+
+Seznam anomálií a skutečných poruch je v `data/anomaly-log.json` a přežije restart backendu.
+
+## Spuštění celé ukázky
+
+Instalace (jednou):
+
+```powershell
+cd simulator
+npm install
+cd ..\backend
+npm install
+cd ..\web
+npm install
+cd ..\ml
+uv sync
+```
+
+Spuštění, každý příkaz ve vlastním okně PowerShellu:
+
+```powershell
+cd simulator
+npm start
+```
+
+```powershell
+cd ml
+uv run python -m anomaly.service
+```
+
+```powershell
+cd backend
+npm start
+```
+
+```powershell
+cd web
+npm run dev
+```
+
+Pak otevři http://localhost:5180/#/stroj a http://localhost:5180/#/anomalie ve dvou oknech vedle sebe.
+
+## Scénář předvedení na 5 minut
+
+**Příprava před publikem (asi 2 minuty):**
+
+1. Spusť všechny čtyři části (viz Spuštění celé ukázky).
+2. Otevři vedle sebe dvě okna: vlevo **Stroj** (`/#/stroj`), vpravo **Anomálie** (`/#/anomalie`).
+3. Na stránce Anomálie klikni na **Nová ukázka**, aby byl seznam prázdný.
+4. Pokud model ještě není naučený, klikni na stránce Stroj na **Naučit** (asi 1 minutu). Učení se dá ukázat i naživo, viz 0:30.
+5. Na stránce Stroj nastav **žádané otáčky 1500**, klikni na **Nastavit** a pak na **Zapnout**. Pevné otáčky jsou pro ukázku jistější než program provozu, který může stroj zastavit zrovna během poruchy.
+6. V Poruchách zvol **Ručně** a nastav **zrychlení 10000**. Ložisko se tak plně rozvine za 2 minuty místo 14 dní.
+
+| čas | kde | co udělat a říct |
+| --- | --- | --- |
+| 0:00 | Stroj | Simulátor čerpadla posílá každou sekundu otáčky, tlak, proud, teplotu a 2048 vzorků kmitání. Grafy ukazují posledních 30 minut. |
+| 0:30 | Stroj | **Naučit** (pokud se učí naživo). Vygeneruje se 24 h zdravého provozu a síť se na něm naučí, jak spolu veličiny souvisí. Poruchy jsou během učení zamčené. Trvá asi minutu. |
+| 1:30 | Anomálie | **Normální provoz**, skóre kolem 0,3 hluboko pod hranicí 1. V grafech „Naměřeno a odhad sítě“ odhad sleduje měření. Síť každou veličinu dopočítává z ostatních, tu svoji přitom nevidí. |
+| 2:00 | Stroj | **Opotřebení ložiska**. Za ~45 s skóre přejde hranici. Stav: **Anomálie** a věta „vibrace jsou vyšší, než odpovídá otáčkám“. V grafu RMS se měření vzdálí od odhadu. |
+| 3:00 | Stroj | **Opravit**. Hlášení asi minutu dozní, protože porucha je ještě v okně 60 s. V seznamu: „opravdová porucha: opotřebení ložiska, zpoždění ~45 s“. |
+| 3:30 | Stroj | Počkej na **Normální provoz** na stránce Anomálie, pak **Zamrzlý senzor**. Asi za 15 s: „teplota přestala kolísat“. Na časové ose je vidět, že z-score zamrzlý senzor nepozná. |
+| 4:15 | Stroj | **Opravit**. Pak ukaž **Srovnání se z-score**: kolik poruch zachytila síť a kolik z-score, plané poplachy, zpoždění. |
+| 4:45 | Anomálie | Vypni **Ukázat skutečnou poruchu**. Zmizí skutečnost ze simulátoru, takže stránka vypadá jako u skutečného stroje, kde pravdu předem neznáme. |
+
+Když zbude čas, ukaž **Ucpané sání**: hlášení přijde do pár sekund, s větami „vibrace jsou vyšší, než odpovídá otáčkám“ a „tlak je nižší, než odpovídá otáčkám“. **Špička teploty** se ohlásí za 2 až 3 s.
+
+Tipy:
+
+- Další poruchu vyvolej, až stránka Anomálie ukáže **Normální provoz**. Jinak ji předchozí hlášení překryje a do úspěšnosti se nepočítá.
+- Popis odchylky říká, čím se data liší od naučeného normálu, ne co je porucha.
+- Mezi ukázkami stačí **Nová ukázka**. Starý seznam zůstane uložený v `data/`.
+
+Tento scénář proběhl celý v prohlížeči. Stroj běžel na 1500 ot/min, zrychlení bylo 10000. Výsledky:
+
+| porucha | anomálie ohlášena po | popis na stránce | výsledek v seznamu |
+| --- | --- | --- | --- |
+| špička teploty | 2 až 3 s | teplota neobvykle skáče | opravdová porucha, zpoždění 2 s |
+| opotřebení ložiska | ~44 s | vibrace jsou vyšší, než odpovídá otáčkám | opravdová porucha, zpoždění 42 s |
+| ucpané sání | 2 až 3 s | vibrace jsou vyšší, než odpovídá otáčkám; tlak je nižší, než odpovídá otáčkám | opravdová porucha, zpoždění 2 s |
+| zamrzlý senzor | ~16 s | teplota přestala kolísat | opravdová porucha, zpoždění 15 s |
+
+Srovnání:
+
+- **síť:** 4 hlášení, 4 opravdové poruchy, 0 planých, zachyceno 4 z 4,
+- **z-score:** 1 hlášení (planý poplach při rozjezdu stroje), zachyceno 0 z 3, 1 porucha překrytá.

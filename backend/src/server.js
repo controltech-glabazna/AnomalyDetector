@@ -11,7 +11,9 @@ import { RecordAssembler } from './assembler.js';
 import { History } from './history.js';
 import { validateCommand } from './commands.js';
 import { MEASURED_TAGS, STATE_TAGS } from './tags.js';
-import { Detector } from './detector.js';
+import { Detector, DEFAULT_DATA_DIR } from './detector.js';
+import { AnomalyLog } from './anomalyLog.js';
+import { join } from 'node:path';
 
 export const DEFAULT_PORT = 3100;
 export const DEFAULT_OPCUA_URL = 'opc.tcp://localhost:4860/UA/PumpSimulator';
@@ -54,6 +56,7 @@ function waveformToJson(t, samples) {
  * @param {string[]} [options.allowedOrigins] stránky, ze kterých smí prohlížeč otevřít WebSocket
  * @param {string} [options.mlUrl] adresa služby neuronové sítě
  * @param {object} [options.detectorOptions] volby detektoru pro testy (intervalMs, dataDir, trainingHours, pollMs)
+ * @param {string|null} [options.anomalyLogFile] soubor se seznamem anomálií (null = neukládat, testy)
  */
 export async function startBackend({
   port = DEFAULT_PORT,
@@ -64,8 +67,10 @@ export async function startBackend({
   watchdogMs = 5000,
   mlUrl = DEFAULT_ML_URL,
   detectorOptions = {},
+  anomalyLogFile = join(detectorOptions.dataDir ?? DEFAULT_DATA_DIR, 'anomaly-log.json'),
 } = {}) {
   const history = new History();
+  const detectionHistory = new History(); // výsledky detektoru za 30 min (graf skóre a odhadů)
   let lastWaveform = null;
   let lastRecordReceivedAt = 0; // kdy (podle hodin backendu) přišel poslední záznam
   let connectedAt = 0;
@@ -108,12 +113,28 @@ export async function startBackend({
 
   wss.on('connection', (ws) => {
     // nový prohlížeč dostane celou historii, poslední kmitání a stav
-    send(ws, { type: 'snapshot', history: history.list(), waveform: lastWaveform, status, detection: detector.lastResult });
+    send(ws, {
+      type: 'snapshot',
+      history: history.list(),
+      waveform: lastWaveform,
+      status,
+      detection: detector.lastResult,
+      detectionHistory: detectionHistory.list(),
+      anomalyLog: anomalyLog.view(),
+    });
     ws.on('message', async (data) => {
       let message;
       try {
         message = JSON.parse(data.toString());
       } catch {
+        return;
+      }
+      if (message?.type === 'newDemo') {
+        // „Nová ukázka“: vyčistit seznam anomálií, srovnání i grafy detektoru; model zůstává
+        const archived = anomalyLog.reset();
+        detectionHistory.records.length = 0;
+        detector.lastResult = null;
+        broadcast({ type: 'demoReset', anomalyLog: anomalyLog.view(), archived: archived ? archived.split(/[\\/]/).pop() : null });
         return;
       }
       if (message?.type === 'train') {
@@ -143,6 +164,7 @@ export async function startBackend({
       lastRecordReceivedAt = Date.now();
       updateStatus({ dataStale: false, lastRecordTime: record.t });
       broadcast({ type: 'record', record, waveform: lastWaveform });
+      anomalyLog.onRecord(record); // skutečné poruchy jen k vyhodnocení
       detector.onRecord();
     },
   });
@@ -160,10 +182,28 @@ export async function startBackend({
   });
   status.detector = detector.status;
   detector.on('status', (detectorStatus) => {
+    if (detectorStatus.state !== 'monitoring') anomalyLog.closeActive();
     status.detector = detectorStatus;
     broadcast({ type: 'status', status });
   });
-  detector.on('result', (result) => broadcast({ type: 'detection', result }));
+  detector.on('result', (result) => {
+    const entry = {
+      t: result.t,
+      score: result.score,
+      alarm: result.alarm,
+      zAlarm: result.zscore?.alarm ?? false,
+      expected: result.expected,
+    };
+    detectionHistory.push(entry);
+    anomalyLog.onDetection(result.t, { net: result.alarm, zscore: entry.zAlarm }, result);
+    broadcast({ type: 'detection', result, entry });
+  });
+
+  // --- seznam anomálií a skutečných poruch (soubor v data/) ---
+  const anomalyLog = new AnomalyLog({
+    file: anomalyLogFile,
+    onChange: () => broadcast({ type: 'anomalyLog', anomalyLog: anomalyLog.view() }),
+  });
   source.on('measured', (key, value, time) => assembler.addMeasured(key, value, time));
   source.on('state', (key, value) => assembler.setState(key, value));
   source.on('status', (opcua) => {
@@ -173,8 +213,15 @@ export async function startBackend({
   });
 
   // pravidelná kontrola: neúplné záznamy, neaktuální data a hlídač spojení
+  let lastStats = '';
   const timer = setInterval(() => {
     assembler.flush();
+    // statistika závisí i na čase (porucha se do „x z n“ započítá 60 s po konci), proto se kontroluje průběžně
+    const stats = JSON.stringify(anomalyLog.stats());
+    if (stats !== lastStats) {
+      lastStats = stats;
+      broadcast({ type: 'anomalyLog', anomalyLog: anomalyLog.view() });
+    }
     const now = Date.now();
     updateStatus({ dataStale: now - lastRecordReceivedAt > staleMs });
     // spojení se tváří živé, ale chvíli nechodí data -> navázat znovu
@@ -195,9 +242,12 @@ export async function startBackend({
     history,
     status,
     detector,
+    anomalyLog,
+    detectionHistory,
     stop: async () => {
       clearInterval(timer);
       detector.stop();
+      anomalyLog.saveNow();
       await source.stop();
       for (const ws of wss.clients) ws.terminate();
       wss.close();

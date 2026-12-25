@@ -242,7 +242,28 @@ cd ..\ml
 uv sync
 ```
 
-Spuštění, každý příkaz ve vlastním okně PowerShellu:
+### Jedním příkazem
+
+V kořeni projektu:
+
+```powershell
+.\start.ps1
+```
+
+Skript:
+
+1. zkontroluje, že jsou porty 4860, 8100, 3100 a 5180 volné a závislosti nainstalované,
+2. spustí simulátor, službu sítě, backend a web, každý ve vlastním okně s titulkem „AnomalyDetector: …“,
+3. počká, až budou všechny části připravené, a napíše stav detektoru,
+4. otevře v prohlížeči stránky Stroj a Anomálie. Každou kartu jde přetáhnout do vlastního okna.
+
+Když je některý port obsazený, skript napíše, který program ho drží, a nic nespustí ani neukončí. Prohlížeč neotevře s volbou `.\start.ps1 -NoBrowser`. Zastavení: zavři čtyři okna „AnomalyDetector“.
+
+Kdyby PowerShell skript odmítl spustit kvůli zásadám spouštění, použij `powershell -ExecutionPolicy Bypass -File .\start.ps1`.
+
+### Ručně
+
+Každý příkaz ve vlastním okně PowerShellu:
 
 ```powershell
 cd simulator
@@ -270,7 +291,7 @@ Pak otevři http://localhost:5180/#/stroj a http://localhost:5180/#/anomalie ve 
 
 **Příprava před publikem (asi 2 minuty):**
 
-1. Spusť všechny čtyři části (viz Spuštění celé ukázky).
+1. Spusť všechny čtyři části příkazem `.\start.ps1` (viz Spuštění celé ukázky).
 2. Otevři vedle sebe dvě okna: vlevo **Stroj** (`/#/stroj`), vpravo **Anomálie** (`/#/anomalie`).
 3. Na stránce Anomálie klikni na **Nová ukázka**, aby byl seznam prázdný.
 4. Pokud model ještě není naučený, klikni na stránce Stroj na **Naučit** (asi 1 minutu). Učení se dá ukázat i naživo, viz 0:30.

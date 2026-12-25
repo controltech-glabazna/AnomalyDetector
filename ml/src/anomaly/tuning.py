@@ -18,7 +18,7 @@ from . import storage
 from .evaluate import FAULT_NAMES, GENERATOR, evaluate_set
 from .train import train_from_csv
 
-STEPS = {"first": cfg.FIRST_VERSION, "step1": cfg.STEP1, "step1b": cfg.STEP1B, "step2": cfg.STEP2, "step3": cfg.STEP3, "step4": cfg.STEP4, "step4m2": cfg.STEP4_M2, "step4m3": cfg.STEP4_M3}
+STEPS = {"first": cfg.FIRST_VERSION, "step1": cfg.STEP1, "step1b": cfg.STEP1B, "step2": cfg.STEP2, "step3": cfg.STEP3, "step4": cfg.STEP4, "step4m2": cfg.STEP4_M2, "step4m3": cfg.STEP4_M3, "nomask": cfg.STEP4_M3_NO_MASK}
 TABLE = storage.DATA_DIR / "dev" / "tuning.json"
 
 

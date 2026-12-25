@@ -38,6 +38,8 @@ STEP4 = {**STEP3, "name": "krok 4: 24 h dat pro učení", "training_hours": 24}
 # rezerva hranic veličin (hranice byly s 24 h dat příliš těsné, planá hlášení měla poměr 1,0 až 2,8)
 STEP4_M2 = {**STEP4, "name": "krok 4 + rezerva hranic 2×", "threshold_margin": 2.0}
 STEP4_M3 = {**STEP4, "name": "krok 4 + rezerva hranic 3×", "threshold_margin": 3.0}
+# srovnání (ne pro použití): vybrané nastavení bez zakrývání, aby bylo vidět, co zakrývání přináší
+STEP4_M3_NO_MASK = {**STEP4_M3, "name": "vybrané nastavení bez zakrývání", "masked": False}
 
 # nastavení, které používá tlačítko Naučit: vybráno laděním na vývojových datech (seedy 501, 502, 505)
 DEFAULT_CONFIG = STEP4_M3

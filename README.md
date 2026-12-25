@@ -145,6 +145,23 @@ Co který krok přinesl:
   - 2 ucpaná sání **na stojícím stroji**: bez průtoku se nedají poznat,
   - 0 ložisek, ale v kroku 3 chyběla 2 ložiska při nízkých otáčkách (345 a 456–689 ot/min).
 
+### Kolik přináší zakrývání (doměřeno na vývojových datech)
+
+Vybrané nastavení (24 h dat, kolísání zvlášť, hranice po veličinách a režimech, rezerva 3×) jsem naučil ještě jednou s obyčejným autoencoderem bez zakrývání. Jinak je všechno stejné. Vybraná verze se podle toho neměnila.
+
+| | plané/h (501) | ložisko 505 | sání 505 | ložisko 502 | sání 502 | špička a zamrzlý senzor | celkem 502 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| se zakrýváním (vybráno) | 0,00 | 13 z 13 (26 s) | 6 z 8 (26 s) | 10 z 12 (45 s) | 5 z 6 (45 s) | stejné | 38 z 41 |
+| bez zakrývání | 0,13 | 11 z 13 (47 s) | 6 z 8 (56 s) | 6 z 12 (62 s) | 4 z 6 (91 s) | stejné | 33 z 41 |
+
+Výsledky:
+
+- Zakrývání pomáhá u poruch, které mění **vztah mezi veličinami** (ložisko: vyšší RMS při stejných otáčkách, sání: nižší tlak při stejných otáčkách).
+  - Zachytí víc ložisek, hlavně při síle 50 až 100 %: 10 proti 6 z 12.
+  - Zpoždění je zhruba poloviční.
+- Špičku a zamrzlý senzor zachytí obě varianty stejně, protože je hlídá kolísání mimo síť.
+- Bez zakrývání je na vývojových datech 1 planý poplach za 8 h.
+
 ### Závěrečný test (seedy 606, 707, 808, spuštěný jednou)
 
 Seedy 202, 303 a 404 z první verze už jsme viděli a rozhodovali se podle nich, proto je závěrečný test na nových seedech. U současné verze je model naučený přes tlačítko Naučit. První verze je pro srovnání naučená na stejném seedu 101 a vyhodnocená na stejných datech. Počty jsou poruchy zachycené **během poruchy**, v závorce kolik dalších se ohlásilo až po opravě.

@@ -64,6 +64,32 @@ for (const seed of [1, 2, 3]) {
   });
 }
 
+test('zapnutí programu za běhu stroje plynule naváže, nezastaví ho', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const model = new PumpModel({ seed });
+    model.write('SpeedSetpoint', 1000);
+    model.write('Running', true);
+    for (let t = 0; t < 10 * 60; t++) model.step();
+    model.write('ProgramActive', true);
+
+    // první minutu drží současné otáčky
+    for (let t = 0; t < 60; t++) {
+      model.step();
+      assert.equal(model.running, true, `seed ${seed}: stroj běží`);
+      assert.equal(model.speedSetpoint, 1000, `seed ${seed}: otáčky beze skoku`);
+    }
+    // nejkratší plánovaný běh je 45 min, do té doby se stroj nezastaví, ale program už mění otáčky
+    let changed = false;
+    for (let t = 60; t < 44 * 60; t++) {
+      model.step();
+      assert.equal(model.running, true, `seed ${seed}: stroj se nezastavil v ${t} s`);
+      if (model.speedSetpoint !== 1000) changed = true;
+    }
+    assert.ok(changed, `seed ${seed}: program po navázání mění otáčky`);
+    assert.equal(model.programActive, true);
+  }
+});
+
 test('stejný seed dá stejný program, jiný seed jiný', () => {
   const a = record(7, 1).map((r) => r.setpoint);
   const b = record(7, 1).map((r) => r.setpoint);

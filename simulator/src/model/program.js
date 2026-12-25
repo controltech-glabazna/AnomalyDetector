@@ -23,9 +23,34 @@ export class OperatingProgram {
     this.highAt = null; // po kolika sekundách běhu začne; null = v tomto běhu není
   }
 
-  /** Program začne znovu od aktuálního stavu stroje (při zapnutí ProgramActive). */
-  reset() {
+  /**
+   * Program začne znovu od aktuálního stavu stroje (při zapnutí ProgramActive).
+   * Když stroj běží, program plynule naváže: nejdřív chvíli drží současné otáčky
+   * a běh počítá od teď, takže stroj hned nezastaví.
+   * @param {{running: boolean, speedSetpoint: number}} machine
+   */
+  reset(machine) {
     this.segment = null;
+    if (machine.running) {
+      this.#planRunPeriod();
+      const current = machine.speedSetpoint;
+      this.segment = { type: 'hold', running: true, from: current, to: current, duration: this.rng.int(1 * MINUTE, 5 * MINUTE), elapsed: 0 };
+    }
+  }
+
+  /** Naplánuje nový běh: jak dlouho potrvá a jestli v něm bude dlouhý běh na 1800 ot/min. */
+  #planRunPeriod() {
+    const rng = this.rng;
+    this.runSeconds = 0;
+    this.runLimit = rng.int(45 * MINUTE, 120 * MINUTE);
+    if (this.periodsSinceHigh >= 1 || rng.next() < 0.5) {
+      // začne tak, aby skončil před plánovaným zastavením
+      this.highAt = rng.int(5 * MINUTE, this.runLimit - HIGH_HOLD_MAX);
+      this.periodsSinceHigh = 0;
+    } else {
+      this.highAt = null;
+      this.periodsSinceHigh++;
+    }
   }
 
   /**
@@ -64,16 +89,7 @@ export class OperatingProgram {
 
     // stroj stojí -> rozjezd
     if (!machine.running) {
-      this.runSeconds = 0;
-      this.runLimit = rng.int(45 * MINUTE, 120 * MINUTE);
-      if (this.periodsSinceHigh >= 1 || rng.next() < 0.5) {
-        // začne tak, aby skončil před plánovaným zastavením
-        this.highAt = rng.int(5 * MINUTE, this.runLimit - HIGH_HOLD_MAX);
-        this.periodsSinceHigh = 0;
-      } else {
-        this.highAt = null;
-        this.periodsSinceHigh++;
-      }
+      this.#planRunPeriod();
       const target = this.#pickTarget(0);
       return { type: 'start', running: true, from: target, to: target, duration: rng.int(2 * MINUTE, 10 * MINUTE), elapsed: 0 };
     }

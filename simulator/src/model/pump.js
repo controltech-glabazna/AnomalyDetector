@@ -176,7 +176,7 @@ export class PumpModel {
 
       case 'ProgramActive':
         if (typeof value !== 'boolean') return WriteError.TYPE_MISMATCH;
-        if (value && !this.programActive) this.program.reset();
+        if (value && !this.programActive) this.program.reset({ running: this.running, speedSetpoint: this.speedSetpoint });
         this.programActive = value;
         return null;
 

@@ -1,0 +1,19 @@
+{
+  "name": "pump-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Simulátor čerpadla s motorem (OPC UA) a zrychlené generování dat",
+  "scripts": {
+    "start": "node src/server.js",
+    "generate": "node src/generate.js",
+    "overview": "node src/overview.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "node-opcua": "2.198.5"
+  }
+}

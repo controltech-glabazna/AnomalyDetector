@@ -115,11 +115,21 @@ Upřesnění:
 
 Vzhled: moderní dashboard, čitelný i na projektoru. Bez spojení musí být jasně vidět, že data nejsou aktuální.
 
+Upřesnění:
+
+- Backend skládá hodnoty do záznamu podle času zdroje (source timestamp), ne podle pořadí příchodu. Žádná sekunda se nesmí ztratit ani zdvojit (test: 60 kroků simulátoru = 60 záznamů).
+- Osy grafů včetně kmitání mají pevný výchozí rozsah podle běžných hodnot. Rozšíří se, jen když ho hodnota překročí, aby šum zdravého stroje nevypadal jako velká změna.
+- Při výpadku dat je v grafu mezera, body se přes ni nespojují.
+- Všechny barvy včetně barev grafů jsou v CSS proměnných na jednom místě, aby šel později přidat světlý vzhled.
+- Knihovna na grafy: uPlot.
+- Simulátor, backend i vývojový server webu poslouchají jen na 127.0.0.1, ne na celé síti.
+- Backend přijme WebSocket jen ze stránky webu (hlavička Origin `http://localhost:5180` nebo `http://127.0.0.1:5180`, jde změnit proměnnou `ALLOWED_ORIGINS`). Cizí stránku odmítne. Programy mimo prohlížeč Origin neposílají a připojit se smí.
+
 ### Hotovo, když
 
-- [ ] data na stránce odpovídají simulátoru
-- [ ] z webu jde ovládat stroj a vyvolat každou poruchu
-- [ ] po restartu simulátoru se web vzpamatuje bez obnovení stránky
+- [x] data na stránce odpovídají simulátoru
+- [x] z webu jde ovládat stroj a vyvolat každou poruchu
+- [x] po restartu simulátoru se web vzpamatuje bez obnovení stránky
 
 ## 4. Blok 3: neuronová síť
 

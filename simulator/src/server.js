@@ -9,6 +9,7 @@ import { WAVEFORM_LENGTH } from './model/vibration.js';
 
 export const DEFAULT_PORT = 4860;
 export const RESOURCE_PATH = '/UA/PumpSimulator';
+export const LISTEN_HOST = '127.0.0.1'; // jen tento počítač, ne celá síť
 
 // popis tagů: složka, název, datový typ, zapisovatelnost
 const TAGS = [
@@ -44,13 +45,15 @@ function toVariant(tag, value) {
 /**
  * Spustí OPC UA server se simulátorem.
  * @param {{port?: number, seed?: number, tickMs?: number}} [options]
- * @returns {Promise<{server: OPCUAServer, model: PumpModel, endpointUrl: string, stop: () => Promise<void>}>}
+ * @returns {Promise<{server: OPCUAServer, model: PumpModel, endpointUrl: string, tick: () => void, stop: () => Promise<void>}>}
  */
 export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000 } = {}) {
   const model = new PumpModel({ seed });
 
   const server = new OPCUAServer({
     port,
+    host: LISTEN_HOST, // přijímá spojení jen z tohoto počítače
+    hostname: 'localhost', // adresa, kterou server klientům uvádí v popisu svých endpointů
     resourcePath: RESOURCE_PATH,
     buildInfo: { productName: 'PumpSimulator', buildNumber: '1', buildDate: new Date() },
     allowAnonymous: true,
@@ -102,27 +105,38 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
     }
   }
 
+  // všechny měřené hodnoty z jednoho kroku dostanou stejný čas zdroje (source timestamp),
+  // podle něj je backend skládá do jednoho záznamu
+  let lastTimestamp = 0;
   const publish = () => {
     const values = model.read();
+    const timestamp = Math.max(Date.now(), lastTimestamp + 1); // vždy rostoucí a různý
+    lastTimestamp = timestamp;
+    const sourceTimestamp = new Date(timestamp);
     for (const { tag, node } of readOnlyNodes) {
-      node.setValueFromSource(toVariant(tag, values[tag.folder][tag.name]));
+      node.setValueFromSource(toVariant(tag, values[tag.folder][tag.name]), StatusCodes.Good, sourceTimestamp);
     }
   };
   publish();
 
-  await server.start();
-  const timer = setInterval(() => {
+  /** Jeden krok modelu (1 s) a zveřejnění hodnot. */
+  const tick = () => {
     model.step();
     publish();
-  }, tickMs);
+  };
+
+  await server.start();
+  // tickMs = 0 vypne automatické kroky (testy pak volají tick() samy)
+  const timer = tickMs > 0 ? setInterval(tick, tickMs) : null;
 
   const endpointUrl = `opc.tcp://localhost:${port}${RESOURCE_PATH}`;
   return {
     server,
     model,
     endpointUrl,
+    tick,
     stop: async () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       await server.shutdown(0);
     },
   };

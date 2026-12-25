@@ -1,6 +1,8 @@
 // Test OPC UA serveru: klient přečte všechny tagy a zápis mimo rozsah je odmítnut.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
+import os from 'node:os';
 import { OPCUAClient, AttributeIds, DataType, StatusCodes, MessageSecurityMode, SecurityPolicy } from 'node-opcua';
 import { startServer } from '../src/server.js';
 
@@ -89,6 +91,28 @@ test('FaultType mimo režim ručně je odmítnut, v režimu ručně projde', asy
   assert.equal((await write('Simulation.FaultType', DataType.Int32, 3)).value, StatusCodes.Good.value);
   await new Promise((r) => setTimeout(r, 500));
   assert.equal((await read('Simulation.FaultActive')).value.value, true);
+});
+
+test('server přijímá spojení jen z tohoto počítače (127.0.0.1)', async () => {
+  const addresses = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((a) => a && a.family === 'IPv4' && !a.internal)
+    .map((a) => a.address);
+  for (const address of addresses) {
+    const result = await new Promise((resolve) => {
+      const socket = net.connect({ host: address, port: PORT, timeout: 2000 });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve('připojeno');
+      });
+      socket.once('error', (error) => resolve(error.code));
+      socket.once('timeout', () => {
+        socket.destroy();
+        resolve('timeout');
+      });
+    });
+    assert.notEqual(result, 'připojeno', `${address}:${PORT} nesmí přijmout spojení`);
+  }
 });
 
 test('tagy jen pro čtení nejdou zapsat', async () => {

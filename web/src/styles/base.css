@@ -1,0 +1,104 @@
+/* Základní vzhled. Barvy jen přes proměnné z theme.css. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-page);
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 16px;
+  min-width: 0;
+}
+
+button {
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-control);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--color-control-hover);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button.primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+button.danger {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+input[type='number'] {
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-page);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  width: 7.5em;
+  font-variant-numeric: tabular-nums;
+}
+input[type='range'] {
+  accent-color: var(--color-accent);
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.error {
+  color: var(--color-danger);
+  font-size: 0.9rem;
+  margin: 8px 0 0;
+}
+
+/* uPlot: legenda a osy v barvách z theme.css */
+.uplot,
+.u-legend {
+  font-family: inherit;
+  color: var(--color-text-muted);
+}
+.u-legend .u-value {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}

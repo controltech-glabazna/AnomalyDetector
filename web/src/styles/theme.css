@@ -1,0 +1,49 @@
+/*
+  Všechny barvy webu na jednom místě, včetně barev grafů.
+  Světlý vzhled půjde přidat jako další blok, např. :root[data-theme='light'] { ... }.
+  Grafy čtou barvy z těchto proměnných (viz src/charts/colors.js).
+  Barvy veličin jsou z palety ověřené pro tmavý podklad, každá veličina má stále stejnou barvu.
+*/
+:root {
+  color-scheme: dark;
+
+  /* plochy a text */
+  --color-page: #0b0b0b;
+  --color-surface: #191919;
+  --color-surface-raised: #232323;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-strong: rgba(255, 255, 255, 0.22);
+  --color-text: #efefef;
+  --color-text-muted: #9c9c9c;
+
+  /* ovládací prvky */
+  --color-accent: #338ced;
+  --color-accent-hover: #519ced;
+  --color-on-accent: #ffffff;
+  --color-control: #2c2c2c;
+  --color-control-hover: #383838;
+
+  /* stavy */
+  --color-ok: #0aac23;
+  --color-warning: #fbb315;
+  --color-danger: #dc3c3d;
+  --color-danger-surface: #3a1515;
+  --color-on-danger: #ffffff;
+  --color-warning-surface: #3a2c0a;
+
+  /* grafy: rám */
+  --chart-grid: #303030;
+  --chart-axis: #474747;
+  --chart-text: #9c9c9c;
+  --chart-cursor: #efefef;
+
+  /* grafy: veličiny */
+  --chart-speed: #338ced;
+  --chart-setpoint: #9c9c9c;
+  --chart-pressure: #00a888;
+  --chart-current: #d28e05;
+  --chart-temperature: #e76624;
+  --chart-rms: #9887ef;
+  --chart-crest: #e24d8b;
+  --chart-waveform: #9887ef;
+}

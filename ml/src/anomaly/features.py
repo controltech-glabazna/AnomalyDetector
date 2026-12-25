@@ -1,93 +1,93 @@
-"""Příprava vstupu pro síť: okna, logaritmy, kolísání a normalizace.
+"""Preparing the input for the network: windows, logarithms, fluctuation and normalisation.
 
-Síť dostává okno posledních 60 sekund pěti veličin. Z něj se tu udělá
-vektor 305 čísel:
+The network gets a window of the last 60 seconds of five quantities. It is turned here
+into a vector of 305 numbers:
 
-- 5 veličin × 60 sekund = 300 čísel (upravené hodnoty),
-- 5 čísel „jak moc veličina kolísá“ (z posledních 15 sekund okna).
+- 5 quantities × 60 seconds = 300 numbers (transformed values),
+- 5 numbers "how much the quantity fluctuates" (from the last 15 seconds of the window).
 
-Všechno se nakonec normalizuje: od každé veličiny se odečte průměr
-a vydělí se směrodatnou odchylkou (obojí spočítané jen z trénovacích dat).
-Síť pak pracuje s čísly kolem nuly a žádná veličina nepřeváží jen proto,
-že má větší jednotky (otáčky v tisících, tlak v jednotkách).
+Finally everything is normalised: the mean is subtracted from each quantity
+and the result is divided by the standard deviation (both computed from training data only).
+The network then works with numbers around zero and no quantity outweighs the others just
+because it has larger units (speed in thousands, pressure in units).
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-# Pořadí veličin je pevné. Jiné hodnoty (hlavně nic ze složky Simulation) síť nedostane.
+# The order of the quantities is fixed. The network gets no other values (above all nothing from the Simulation folder).
 QUANTITIES: tuple[str, ...] = ("speed", "pressure", "current", "temperature", "rms")
 
-WINDOW = 60  # délka okna v sekundách (= počet hodnot)
-VOLATILITY_SECONDS = 15  # kolísání se počítá z posledních 15 s okna
+WINDOW = 60  # window length in seconds (= number of values)
+VOLATILITY_SECONDS = 15  # fluctuation is computed from the last 15 s of the window
 INPUT_SIZE = len(QUANTITIES) * WINDOW + len(QUANTITIES)  # 305
 
-# Tlak, proud a RMS se převádějí na logaritmus log(x + c).
-# Logaritmus dělá z „poklesu o polovinu“ stejně velkou změnu při nízkých
-# i vysokých otáčkách. Konstanta c je nad úrovní šumu snímače: u stojícího
-# stroje (hodnoty kolem nuly) pak šum nedělá velké skoky. Bez c by log(0,001)
-# a log(0,02) vyšly hodně rozdílně, přestože jde jen o šum.
-#   tlak:  šum 0,01 bar   -> c = 0,1 bar
-#   proud: šum 0,05 A     -> c = 0,5 A
-#   RMS:   šum stojícího stroje ~0,02 mm/s -> c = 0,1 mm/s
+# Pressure, current and RMS are converted to the logarithm log(x + c).
+# The logarithm makes "a drop by half" an equally large change at low
+# and high speed. The constant c is above the sensor noise level: for a stopped
+# machine (values around zero) the noise then makes no big jumps. Without c, log(0.001)
+# and log(0.02) would come out very different, although it is only noise.
+#   pressure: noise 0.01 bar  -> c = 0.1 bar
+#   current:  noise 0.05 A    -> c = 0.5 A
+#   RMS:      noise of a stopped machine ~0.02 mm/s -> c = 0.1 mm/s
 LOG_OFFSETS: dict[str, float] = {"pressure": 0.1, "current": 0.5, "rms": 0.1}
 
-# Spodní mez kolísání (v upravených jednotkách). Logaritmus nuly je mínus
-# nekonečno, proto se kolísání zdola omezí. Meze jsou hluboko pod běžným
-# šumem, takže zamrzlý snímač (kolísání přesně 0) spadne až na ni.
+# Lower bound of the fluctuation (in transformed units). The logarithm of zero is minus
+# infinity, so the fluctuation is bounded from below. The bounds are far below normal
+# noise, so a frozen sensor (fluctuation exactly 0) falls right down to them.
 VOLATILITY_FLOORS: dict[str, float] = {
-    "speed": 0.05,  # ot/min (šum 0,5)
-    "pressure": 1e-4,  # v logaritmu
-    "current": 1e-4,  # v logaritmu
-    "temperature": 0.005,  # °C (šum 0,05)
-    "rms": 1e-4,  # v logaritmu
+    "speed": 0.05,  # rpm (noise 0.5)
+    "pressure": 1e-4,  # in the logarithm
+    "current": 1e-4,  # in the logarithm
+    "temperature": 0.005,  # °C (noise 0.05)
+    "rms": 1e-4,  # in the logarithm
 }
 
 
 def transform(values: dict[str, np.ndarray]) -> np.ndarray:
-    """Upraví surové hodnoty: tlak, proud a RMS na log(x + c), ostatní beze změny.
+    """Transforms raw values: pressure, current and RMS to log(x + c), the others unchanged.
 
-    values: dict veličina -> numpy array (libovolného tvaru, např. (N,) nebo (N, 60))
-    Vrací array tvaru (..., 5): poslední rozměr jsou veličiny v pořadí QUANTITIES.
+    values: dict quantity -> numpy array (any shape, e.g. (N,) or (N, 60))
+    Returns an array of shape (..., 5): the last dimension is the quantities in the order of QUANTITIES.
     """
     columns = []
     for name in QUANTITIES:
         x = np.asarray(values[name], dtype=np.float64)
         if name in LOG_OFFSETS:
-            # záporné hodnoty nemají smysl (měření je od nuly), pro jistotu je oříznu
+            # negative values make no sense (measurements start at zero), clip them to be safe
             x = np.log(np.maximum(x, 0.0) + LOG_OFFSETS[name])
         columns.append(x)
     return np.stack(columns, axis=-1)
 
 
 def volatility(windows: np.ndarray) -> np.ndarray:
-    """Kolísání v okně: log směrodatné odchylky rozdílů sousedních hodnot, zdola omezené.
+    """Fluctuation in the window: log of the standard deviation of differences between neighbouring values, bounded from below.
 
-    windows: array tvaru (N, 60, 5) s upravenými hodnotami (výstup transform)
-    Vrací array tvaru (N, 5).
+    windows: array of shape (N, 60, 5) with transformed values (output of transform)
+    Returns an array of shape (N, 5).
     """
-    tail = windows[:, -VOLATILITY_SECONDS:, :]  # posledních 15 s
-    diffs = np.diff(tail, axis=1)  # rozdíly sousedních sekund, tvar (N, 14, 5)
+    tail = windows[:, -VOLATILITY_SECONDS:, :]  # the last 15 s
+    diffs = np.diff(tail, axis=1)  # differences between neighbouring seconds, shape (N, 14, 5)
     std = diffs.std(axis=1)  # (N, 5)
     floors = np.array([VOLATILITY_FLOORS[name] for name in QUANTITIES])
     return np.log(np.maximum(std, floors))
 
 
 def make_windows(transformed: np.ndarray) -> np.ndarray:
-    """Z dlouhé řady (T, 5) udělá všechna okna po 60 s s posunem 1 s: tvar (T-59, 60, 5).
+    """Turns a long series (T, 5) into all 60 s windows shifted by 1 s: shape (T-59, 60, 5).
 
-    sliding_window_view nic nekopíruje, jen se „dívá“ na stejná data po kouscích.
+    sliding_window_view copies nothing, it only "looks" at the same data piece by piece.
     """
     view = np.lib.stride_tricks.sliding_window_view(transformed, WINDOW, axis=0)  # (T-59, 5, 60)
     return np.ascontiguousarray(view.transpose(0, 2, 1))  # (T-59, 60, 5)
 
 
 class Normalizer:
-    """Normalizace: (hodnota - průměr) / směrodatná odchylka.
+    """Normalisation: (value - mean) / standard deviation.
 
-    Pro každou veličinu jeden průměr a jedna odchylka (stejné pro všech 60 sekund okna)
-    a zvlášť pro kolísání. Spočítá se jen z trénovacích oken a uloží se s modelem.
+    One mean and one deviation for each quantity (the same for all 60 seconds of the window)
+    and separate ones for the fluctuation. Computed from training windows only and saved with the model.
     """
 
     def __init__(self, value_mean, value_std, vol_mean, vol_std):
@@ -98,25 +98,25 @@ class Normalizer:
 
     @classmethod
     def fit(cls, windows: np.ndarray, vols: np.ndarray) -> "Normalizer":
-        """Spočítá průměry a směrodatné odchylky z trénovacích oken."""
+        """Computes the means and standard deviations from the training windows."""
         values = windows.reshape(-1, len(QUANTITIES))
-        # malá spodní mez odchylky, aby se nikdy nedělilo nulou
+        # a small lower bound of the deviation, so that we never divide by zero
         return cls(values.mean(axis=0), np.maximum(values.std(axis=0), 1e-6),
                    vols.mean(axis=0), np.maximum(vols.std(axis=0), 1e-6))
 
     def to_vectors(self, windows: np.ndarray, vols: np.ndarray) -> np.ndarray:
-        """Okna (N, 60, 5) a kolísání (N, 5) -> normalizované vektory (N, 305) pro síť.
+        """Windows (N, 60, 5) and fluctuation (N, 5) -> normalised vectors (N, 305) for the network.
 
-        Uspořádání vektoru: nejdřív 60 hodnot otáček, pak 60 hodnot tlaku, ...,
-        nakonec 5 čísel kolísání.
+        Vector layout: first 60 values of speed, then 60 values of pressure, ...,
+        and finally 5 fluctuation numbers.
         """
         values = (windows - self.value_mean) / self.value_std  # (N, 60, 5)
-        values = values.transpose(0, 2, 1).reshape(len(windows), -1)  # (N, 300) po veličinách
+        values = values.transpose(0, 2, 1).reshape(len(windows), -1)  # (N, 300) by quantity
         v = (vols - self.vol_mean) / self.vol_std  # (N, 5)
         return np.concatenate([values, v], axis=1).astype(np.float32)
 
     def values_from_vectors(self, vectors: np.ndarray) -> np.ndarray:
-        """Opačný převod hodnot: vektory (N, 305) -> upravené hodnoty (N, 60, 5)."""
+        """The reverse conversion of values: vectors (N, 305) -> transformed values (N, 60, 5)."""
         n = len(vectors)
         values = vectors[:, : len(QUANTITIES) * WINDOW].reshape(n, len(QUANTITIES), WINDOW)
         values = values.transpose(0, 2, 1)  # (N, 60, 5)
@@ -136,7 +136,7 @@ class Normalizer:
 
 
 def inverse_transform(transformed: np.ndarray) -> np.ndarray:
-    """Opak transform: z upravených hodnot (..., 5) zpět na jednotky (ot/min, bar, A, °C, mm/s)."""
+    """The reverse of transform: from transformed values (..., 5) back to units (rpm, bar, A, °C, mm/s)."""
     out = np.array(transformed, dtype=np.float64, copy=True)
     for i, name in enumerate(QUANTITIES):
         if name in LOG_OFFSETS:
@@ -145,6 +145,6 @@ def inverse_transform(transformed: np.ndarray) -> np.ndarray:
 
 
 def series_to_vectors(values: dict[str, np.ndarray], normalizer: Normalizer) -> np.ndarray:
-    """Dlouhé řady pěti veličin -> vektory všech oken (T-59, 305). Používá test i učení."""
+    """Long series of five quantities -> vectors of all windows (T-59, 305). Used by the test and the training."""
     windows = make_windows(transform(values))
     return normalizer.to_vectors(windows, volatility(windows))

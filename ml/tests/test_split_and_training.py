@@ -1,4 +1,4 @@
-"""Rozdělení dat (souvislé úseky, všechny režimy v obou částech) a opakovatelnost učení."""
+"""Data split (continuous blocks, all regimes in both parts) and repeatability of training."""
 
 import subprocess
 from pathlib import Path
@@ -17,7 +17,7 @@ GENERATOR = storage.PROJECT_ROOT / "simulator" / "src" / "generate.js"
 
 @pytest.fixture(scope="module")
 def training_csv(tmp_path_factory) -> Path:
-    """8 h zdravých dat se seedem učení (101), stejně jako tlačítko Naučit."""
+    """8 h of healthy data with the training seed (101), generated the same way as by the Learn button."""
     out = tmp_path_factory.mktemp("data") / "train_seed101.csv"
     subprocess.run(["node", str(GENERATOR), "--hours", "8", "--seed", "101", "--out", str(out)], check=True, capture_output=True)
     return out
@@ -32,9 +32,9 @@ def test_split_has_all_operating_modes_in_both_parts(training_csv):
     assert coverage_ok(split.train_coverage)
     assert coverage_ok(split.validation_coverage)
     for cov in (split.train_coverage, split.validation_coverage):
-        assert cov["ustálený běh 1800"] >= 600
-        assert cov["rozjezdy"] >= 1
-        assert cov["stání"] >= 300
+        assert cov["steady run at 1800"] >= 600
+        assert cov["run-ups"] >= 1
+        assert cov["stopped"] >= 300
 
 
 def test_windows_never_cross_between_parts():
@@ -46,13 +46,13 @@ def test_windows_never_cross_between_parts():
     for start in train:
         window = set(range(start, start + WINDOW))
         assert window.isdisjoint(val_seconds)
-    # okna validace celá uvnitř úseků 2 a 3 (tvoří jeden souvislý kus)
+    # validation windows entirely inside blocks 2 and 3 (they form one continuous piece)
     assert val.min() == 2 * BLOCK_SECONDS
     assert val.max() == 4 * BLOCK_SECONDS - WINDOW
 
 
 def test_split_fails_clearly_when_modes_are_missing():
-    speed = np.full(16 * BLOCK_SECONDS, 1000.0)  # nikdy nestojí, nikdy 1800
+    speed = np.full(16 * BLOCK_SECONDS, 1000.0)  # never stops, never 1800
     temperature = np.full_like(speed, 40.0)
     with pytest.raises(data.SplitError):
         choose_split(speed, temperature)

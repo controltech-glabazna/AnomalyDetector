@@ -1,11 +1,11 @@
 <script setup>
-// Velký stav detektoru: „Normální provoz“, „Anomálie“ nebo stav detektoru (Nenaučeno, Učení, ...).
+// Large detector state: "Normal operation", "Anomaly" or the state of the detector (Not trained, Training, ...).
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber, formatTime } from '../charts/helpers.js';
 import { QUANTITIES, describeDeviation } from '../charts/quantities.js';
 
-const STATE_LABELS = { untrained: 'Nenaučeno', training: 'Učení', collecting: 'Sbírám data', error: 'Chyba' };
+const STATE_LABELS = { untrained: 'Not trained', training: 'Training', collecting: 'Collecting data', error: 'Error' };
 const { state, isLive } = useMachine();
 
 const detectorState = computed(() => state.status?.detector?.state ?? null);
@@ -16,13 +16,13 @@ const kind = computed(() => {
   return result.value.alarm ? 'alarm' : 'normal';
 });
 const title = computed(() => {
-  if (kind.value === 'unknown') return 'Data nejsou aktuální';
-  if (kind.value === 'alarm') return 'Anomálie';
-  if (kind.value === 'normal') return 'Normální provoz';
+  if (kind.value === 'unknown') return 'Data out of date';
+  if (kind.value === 'alarm') return 'Anomaly';
+  if (kind.value === 'normal') return 'Normal operation';
   return STATE_LABELS[detectorState.value] ?? '–';
 });
 
-// začátek běžícího hlášení sítě ze seznamu anomálií
+// start of the running detector alarm, from the anomaly list
 const since = computed(() => {
   const running = state.anomalyLog?.anomalies?.findLast?.((a) => a.detector === 'net' && a.end === null);
   return kind.value === 'alarm' && running ? running.start : null;
@@ -38,8 +38,8 @@ const descriptions = computed(() => {
 });
 
 const hint = computed(() => {
-  if (detectorState.value === 'untrained') return 'Na stránce Stroj klikni na Naučit.';
-  if (detectorState.value === 'collecting') return 'Čekám na 60 s souvislých dat.';
+  if (detectorState.value === 'untrained') return 'Click Learn on the Machine page.';
+  if (detectorState.value === 'collecting') return 'Waiting for 60 s of continuous data.';
   if (detectorState.value === 'training') return state.status?.detector?.training?.message ?? '';
   if (detectorState.value === 'error') return state.status?.detector?.error ?? '';
   return '';
@@ -48,14 +48,14 @@ const hint = computed(() => {
 
 <template>
   <section class="panel status" :class="kind">
-    <h2>Stav</h2>
+    <h2>State</h2>
     <p class="title">{{ title }}</p>
-    <p v-if="since" class="since">od {{ formatTime(since) }} ({{ Math.round((state.now - since) / 1000) }} s)</p>
-    <p v-if="result" class="score">skóre <strong>{{ formatNumber(result.score, 2) }}</strong> <span class="muted">(hranice 1)</span></p>
+    <p v-if="since" class="since">since {{ formatTime(since) }} ({{ Math.round((state.now - since) / 1000) }} s)</p>
+    <p v-if="result" class="score">score <strong>{{ formatNumber(result.score, 2) }}</strong> <span class="muted">(limit 1)</span></p>
     <p v-if="hint" class="muted hint">{{ hint }}</p>
 
     <div v-if="descriptions.length" class="descriptions">
-      <p class="muted small">Odchylka se týká hlavně:</p>
+      <p class="muted small">The deviation mainly concerns:</p>
       <ul>
         <li v-for="d in descriptions" :key="d.key">{{ d.text }}</li>
       </ul>

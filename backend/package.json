@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Backend: OPC UA klient, historie 30 minut a WebSocket pro web",
+  "description": "Backend: OPC UA client, 30 minutes of history and a WebSocket for the web",
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test"

@@ -1,1 +1,1 @@
-"""Neuronová síť (autoencoder) pro hledání anomálií čerpadla."""
+"""Detection service: a neural network (autoencoder) that finds pump anomalies."""

@@ -1,6 +1,6 @@
 <script setup>
-// Stránka Anomálie: stav, skóre v čase s hranicí, naměřeno a odhad sítě, co se nejvíc liší,
-// seznam anomálií a srovnání se z-score.
+// Anomalies page: state, score over time with the limit, measured values and estimates, what differs most,
+// the anomaly list and the comparison with z-score.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { EXPECTED_CHARTS, QUANTITIES } from '../charts/quantities.js';
@@ -12,10 +12,10 @@ import DeviationPanel from '../components/DeviationPanel.vue';
 import AnomalyList from '../components/AnomalyList.vue';
 import ComparisonPanel from '../components/ComparisonPanel.vue';
 
-const AXIS = 80; // šířka osy Y grafu skóre = šířka popisků časové osy pod ním
+const AXIS = 80; // width of the Y axis of the score chart = width of the labels of the timeline below it
 const { history, detectionHistory, showTruth, setShowTruth, startNewDemo, canControl } = useMachine();
 
-/** Naměřené hodnoty spojené s odhadem sítě podle času (odhad je jen tam, kde detektor hlídal). */
+/** Measured values joined with the detector estimate by time (the estimate exists only where the detector was monitoring). */
 function mergedRecords() {
   const expected = new Map(detectionHistory.map((e) => [e.t, e.expected]));
   return history.map((r) => {
@@ -33,8 +33,8 @@ const truth = computed({ get: () => showTruth.value, set: (v) => setShowTruth(v)
 
 function newDemo() {
   const ok = window.confirm(
-    'Začít novou ukázku?\n\nVyčistí se seznam anomálií, srovnání se z-score a grafy detektoru. ' +
-      'Starý seznam zůstane uložený v data/ pod názvem s datem a časem. Naučený model zůstává.',
+    'Start a new demo?\n\nThis clears the anomaly list, the comparison with z-score and the detector charts. ' +
+      'The old list stays saved in data/ under a name with the date and time. The trained model stays.',
   );
   if (ok) startNewDemo();
 }
@@ -46,13 +46,13 @@ function newDemo() {
 
     <section class="panel score data">
       <div class="panel-head">
-        <h2>Skóre anomálie, 30 minut</h2>
+        <h2>Anomaly score, 30 minutes</h2>
         <div class="tools">
           <label class="switch">
             <input v-model="truth" type="checkbox" />
-            <span>Ukázat skutečnou poruchu</span>
+            <span>Show actual fault</span>
           </label>
-          <button :disabled="!canControl" @click="newDemo">Nová ukázka</button>
+          <button :disabled="!canControl" @click="newDemo">New demo</button>
         </div>
       </div>
       <ScoreChart :axis-size="AXIS" />
@@ -61,8 +61,8 @@ function newDemo() {
 
     <div class="left">
     <section class="panel data">
-      <h2>Naměřeno a odhad sítě</h2>
-      <p class="muted sub">Plná čára = naměřeno, přerušovaná = odhad sítě, která danou veličinu nevidí a dopočítá ji z ostatních.</p>
+      <h2>Measured and estimated</h2>
+      <p class="muted sub">Solid line = measured, dashed = estimate by the detector, which does not see the given quantity and works it out from the others.</p>
       <div class="chart-grid">
         <TimeChart v-for="c in EXPECTED_CHARTS" :key="c.title" v-bind="c" :height="92" :source="mergedRecords" />
       </div>
@@ -95,7 +95,7 @@ function newDemo() {
 .score {
   grid-area: score;
 }
-/* levý sloupec: naměřeno a odhad, pod tím seznam anomálií */
+/* left column: measured and estimated, below it the anomaly list */
 .left {
   grid-area: left;
   display: flex;
@@ -103,7 +103,7 @@ function newDemo() {
   gap: 12px;
   min-width: 0;
 }
-/* pravý sloupec přes oba spodní řádky: co se nejvíc liší a srovnání se z-score */
+/* right column across both lower rows: what differs most and the comparison with z-score */
 .side {
   grid-area: side;
   display: flex;

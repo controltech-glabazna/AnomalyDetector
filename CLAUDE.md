@@ -1,58 +1,59 @@
 # AnomalyDetector
 
-Ukázková aplikace: simulátor čerpadla s motorem, neuronová síť naučená na jeho normální provoz a web, který ukáže anomálie.
+A demo application: a simulator of a pump with a motor, a neural network trained on its normal operation, and a web that shows anomalies.
 
-Celé zadání je v @ZADANI.md. Přečti si ho před první prací na každém bloku.
+The full specification is in @SPEC.md. Read it before starting work on any block.
 
-## Jak pracujeme
+## How we work
 
-- Bloky stavíme postupně: 1 simulátor, 2 stránka Stroj, 3 neuronová síť, 4 stránka Anomálie.
-- Na začátku bloku stručně popiš, co uděláš, a počkej na souhlas. Teprve pak piš kód.
-- Na konci bloku ověř podmínky z části „Hotovo, když“, napiš, jak si to Tomik vyzkouší, a **zastav se**. Další blok začni, až řekne.
-- Nepřidávej funkce, které v zadání nejsou. Když ti něco chybí nebo si zadání odporuje, zeptej se.
-- Když se rozhodnutí změní, uprav i ZADANI.md.
-- Výsledky testů piš tak, jak dopadly, i když cíl nevyšel.
+- Blocks are built one after another: 1 simulator, 2 Machine page, 3 neural network, 4 Anomalies page.
+- At the start of a block, briefly describe what you will do and wait for approval. Only then write code.
+- At the end of a block, verify the conditions in the "Done when" part, write how Tomik can try it out, and **stop**. Start the next block only when told to.
+- Do not add features that are not in the specification. If something is missing or the specification contradicts itself, ask.
+- When a decision changes, update SPEC.md too.
+- Report test results as they came out, even when the goal was not met.
 
-## Komunikace
+## Communication
 
-- Česky, stručně, bez zbytečného žargonu.
-- Názvy datových typů a pojmů z programování nech anglicky (dict, list, string, array).
-- Při vysvětlování nepoužívej přirovnání k průmyslové automatizaci (PLC, SCADA, Modbus).
-- Tomik umí dobře JavaScript a Vue, Python na základní úrovni. Python část proto komentuj podrobněji.
+- Speak Czech with Tomik, briefly, without unnecessary jargon.
+- **Everything written into the code and every user-facing output is always in English**, unless Tomik says otherwise: names, comments, web texts, messages, console output, tests, README, file names and commit messages.
+- Keep names of data types and programming terms in English (dict, list, string, array).
+- When explaining, do not use comparisons to industrial automation (PLC, SCADA, Modbus).
+- Tomik knows JavaScript and Vue well, Python at a basic level. So comment the Python part in more detail.
 
-## Prostředí
+## Environment
 
-- Windows, PowerShell 5.1. Příkazy neřetěz přes `&&`, piš je na samostatné řádky.
-- Node.js: npm, ES modules, JavaScript bez TypeScriptu.
-- Python: správce balíčků `uv`, ne pip.
-- Vue 3, `<script setup>`, Vite, vlastní CSS bez UI knihovny. Knihovna na grafy je v pořádku.
-- Všechno běží na localhostu.
+- Windows, PowerShell 5.1. Do not chain commands with `&&`, write them on separate lines.
+- Node.js: npm, ES modules, JavaScript without TypeScript.
+- Python: package manager `uv`, not pip.
+- Vue 3, `<script setup>`, Vite, own CSS without a UI library. A chart library is fine.
+- Everything runs on localhost.
 
-| Část | Složka | Port |
+| Part | Folder | Port |
 | --- | --- | --- |
-| Simulátor (OPC UA) | `simulator/` | 4860 |
+| Simulator (OPC UA) | `simulator/` | 4860 |
 | Backend | `backend/` | 3100 |
-| Web (vývoj) | `web/` | 5180 |
-| Neuronová síť | `ml/` | 8100 |
-| Sdílený kód (JS) | `shared/` | |
+| Web (development) | `web/` | 5180 |
+| Neural network | `ml/` | 8100 |
+| Shared code (JS) | `shared/` | |
 
-`shared/` obsahuje kód, který musí být v simulátoru i backendu stejný (výpočet RMS). Importuje se relativní cestou.
+`shared/` holds code that must be the same in the simulator and the backend (the RMS computation). It is imported by a relative path.
 
-Porty jdou změnit proměnnou prostředí. Na počítači běží i starší OPC UA simulátor z jiného projektu. Je mimo tuto složku, neměň ho.
+Ports can be changed with an environment variable. An older OPC UA simulator from another project also runs on this computer. It is outside this folder, do not change it.
 
-## Pravidla kódu
+## Code rules
 
-- Názvy v kódu anglicky, texty na webu a komentáře česky.
-- Model stroje je oddělený od OPC UA, aby šel testovat a spouštět zrychleně.
-- Náhoda v simulátoru jde nastavit přes seed, aby šly výsledky zopakovat.
-- `data/`, `node_modules/` a `.venv/` nepatří do gitu.
+- Names, comments and web texts in English.
+- The machine model is separate from OPC UA, so that it can be tested and run accelerated.
+- Randomness in the simulator can be set with a seed, so that results can be repeated.
+- `data/`, `node_modules/` and `.venv/` do not belong in git.
 
 ## Git
 
 - Remote `origin`: `https://github.com/controltech-glabazna/AnomalyDetector.git`.
-- Commit a push až po dokončení bloku a jen když to Tomik potvrdí.
-- Před pushem zkontrolovat, že se neposílá `data/`, `node_modules/`, `.venv/` ani hesla a klíče.
+- Commit and push only after a block is finished and only when Tomik confirms it.
+- Before a push, check that `data/`, `node_modules/`, `.venv/`, passwords and keys are not being sent.
 
-## Nejdůležitější pravidlo projektu
+## The most important rule of the project
 
-Detektor nikdy nesmí dostat tagy ze složky `Simulation` (typ, síla a průběh poruchy). Slouží jen k ovládání a k vyhodnocení, jestli detektor poruchu poznal.
+The detector must never receive tags from the `Simulation` folder (fault type, severity and progress). They serve only for control and for evaluating whether the detector recognised the fault.

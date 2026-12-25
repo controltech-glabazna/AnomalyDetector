@@ -1,10 +1,10 @@
-// Výpočty nad signálem kmitání, sdílené simulátorem (generátor CSV) a backendem (živá data).
-// Oba musí počítat stejně, proto je funkce jen tady.
+// Computations on the vibration signal, shared by the simulator (CSV generator) and the backend (live data).
+// Both must compute the same way, so the function lives only here.
 
 /**
- * RMS = odmocnina z průměru druhých mocnin vzorků.
- * @param {ArrayLike<number>} samples vzorky kmitání (array nebo Float32Array)
- * @returns {number} RMS; pro prázdný vstup 0
+ * RMS = square root of the mean of the squared samples.
+ * @param {ArrayLike<number>} samples vibration samples (array or Float32Array)
+ * @returns {number} RMS; 0 for empty input
  */
 export function rms(samples) {
   if (!samples || samples.length === 0) return 0;

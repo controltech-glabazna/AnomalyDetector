@@ -1,5 +1,5 @@
-// OPC UA server simulátoru. Jednou za sekundu posune model o krok a zveřejní hodnoty.
-// Spuštění: npm start   (proměnné prostředí PORT, SEED)
+// OPC UA server of the simulator. Once per second it moves the model by one step and publishes the values.
+// Run: npm start   (environment variables PORT, SEED)
 
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -9,9 +9,9 @@ import { WAVEFORM_LENGTH } from './model/vibration.js';
 
 export const DEFAULT_PORT = 4860;
 export const RESOURCE_PATH = '/UA/PumpSimulator';
-export const LISTEN_HOST = '127.0.0.1'; // jen tento počítač, ne celá síť
+export const LISTEN_HOST = '127.0.0.1'; // this computer only, not the whole network
 
-// popis tagů: složka, název, datový typ, zapisovatelnost
+// tag definitions: folder, name, data type, writability
 const TAGS = [
   { folder: 'Pump', name: 'Running', type: DataType.Boolean, writable: true },
   { folder: 'Pump', name: 'SpeedSetpoint', type: DataType.Double, writable: true },
@@ -29,7 +29,7 @@ const TAGS = [
   { folder: 'Simulation', name: 'FaultLevel', type: DataType.Double },
 ];
 
-// chyby modelu -> stavové kódy OPC UA
+// model errors -> OPC UA status codes
 const WRITE_STATUS = {
   [WriteError.OUT_OF_RANGE]: StatusCodes.BadOutOfRange,
   [WriteError.TYPE_MISMATCH]: StatusCodes.BadTypeMismatch,
@@ -43,7 +43,7 @@ function toVariant(tag, value) {
 }
 
 /**
- * Spustí OPC UA server se simulátorem.
+ * Starts the OPC UA server with the simulator.
  * @param {{port?: number, seed?: number, tickMs?: number}} [options]
  * @returns {Promise<{server: OPCUAServer, model: PumpModel, endpointUrl: string, tick: () => void, stop: () => Promise<void>}>}
  */
@@ -52,8 +52,8 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
 
   const server = new OPCUAServer({
     port,
-    host: LISTEN_HOST, // přijímá spojení jen z tohoto počítače
-    hostname: 'localhost', // adresa, kterou server klientům uvádí v popisu svých endpointů
+    host: LISTEN_HOST, // accepts connections from this computer only
+    hostname: 'localhost', // the address the server gives clients in its endpoint descriptions
     resourcePath: RESOURCE_PATH,
     buildInfo: { productName: 'PumpSimulator', buildNumber: '1', buildDate: new Date() },
     allowAnonymous: true,
@@ -78,7 +78,7 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
     };
 
     if (tag.writable) {
-      // zapisovatelné tagy: čtení přímo z modelu, zápis přes kontrolu v modelu
+      // writable tags: read directly from the model, write through the checks in the model
       namespace.addVariable({
         ...options,
         accessLevel: 'CurrentRead | CurrentWrite',
@@ -94,7 +94,7 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
         },
       });
     } else {
-      // jen pro čtení: hodnotu nastavíme po každém kroku modelu
+      // read only: the value is set after each step of the model
       const node = namespace.addVariable({
         ...options,
         accessLevel: 'CurrentRead',
@@ -105,12 +105,12 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
     }
   }
 
-  // všechny měřené hodnoty z jednoho kroku dostanou stejný čas zdroje (source timestamp),
-  // podle něj je backend skládá do jednoho záznamu
+  // all measured values from one step get the same source timestamp,
+  // the backend uses it to assemble them into one record
   let lastTimestamp = 0;
   const publish = () => {
     const values = model.read();
-    const timestamp = Math.max(Date.now(), lastTimestamp + 1); // vždy rostoucí a různý
+    const timestamp = Math.max(Date.now(), lastTimestamp + 1); // always increasing and distinct
     lastTimestamp = timestamp;
     const sourceTimestamp = new Date(timestamp);
     for (const { tag, node } of readOnlyNodes) {
@@ -119,14 +119,14 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
   };
   publish();
 
-  /** Jeden krok modelu (1 s) a zveřejnění hodnot. */
+  /** One step of the model (1 s) and publishing of the values. */
   const tick = () => {
     model.step();
     publish();
   };
 
   await server.start();
-  // tickMs = 0 vypne automatické kroky (testy pak volají tick() samy)
+  // tickMs = 0 turns automatic steps off (tests then call tick() themselves)
   const timer = tickMs > 0 ? setInterval(tick, tickMs) : null;
 
   const endpointUrl = `opc.tcp://localhost:${port}${RESOURCE_PATH}`;
@@ -142,14 +142,14 @@ export async function startServer({ port = DEFAULT_PORT, seed = 1, tickMs = 1000
   };
 }
 
-// spuštění příkazem `node src/server.js`
+// started with `node src/server.js`
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? DEFAULT_PORT);
   const seed = Number(process.env.SEED ?? 1);
   const { endpointUrl, stop } = await startServer({ port, seed });
-  console.log(`Simulátor čerpadla běží: ${endpointUrl} (seed ${seed})`);
+  console.log(`Pump simulator is running: ${endpointUrl} (seed ${seed})`);
   const shutdown = async () => {
-    console.log('Vypínám simulátor...');
+    console.log('Shutting down the simulator...');
     await stop();
     process.exit(0);
   };

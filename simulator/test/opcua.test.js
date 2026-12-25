@@ -1,4 +1,4 @@
-// Test OPC UA serveru: klient přečte všechny tagy a zápis mimo rozsah je odmítnut.
+// OPC UA server test: a client reads all tags and a write out of range is rejected.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -6,7 +6,7 @@ import os from 'node:os';
 import { OPCUAClient, AttributeIds, DataType, StatusCodes, MessageSecurityMode, SecurityPolicy } from 'node-opcua';
 import { startServer } from '../src/server.js';
 
-const PORT = 4869; // jiný port než běžný simulátor, aby test nekolidoval
+const PORT = 4869; // a different port than the usual simulator, so that the test does not collide with it
 let sim;
 let client;
 let session;
@@ -33,7 +33,7 @@ const read = (id) => session.read({ nodeId: `ns=1;s=${id}`, attributeId: Attribu
 const write = (id, dataType, value) =>
   session.write({ nodeId: `ns=1;s=${id}`, attributeId: AttributeIds.Value, value: { value: { dataType, value } } });
 
-test('všechny tagy jdou přečíst', async () => {
+test('all tags can be read', async () => {
   const tags = {
     'Pump.Running': DataType.Boolean,
     'Pump.SpeedSetpoint': DataType.Double,
@@ -53,21 +53,21 @@ test('všechny tagy jdou přečíst', async () => {
   for (const [id, type] of Object.entries(tags)) {
     const dv = await read(id);
     assert.equal(dv.statusCode.value, StatusCodes.Good.value, `${id}: ${dv.statusCode.name}`);
-    assert.equal(dv.value.dataType, type, `${id}: datový typ`);
+    assert.equal(dv.value.dataType, type, `${id}: data type`);
   }
   const waveform = await read('Pump.VibrationWaveform');
   assert.equal(waveform.value.value.length, 2048);
 });
 
-test('zápis v rozsahu projde a stroj se rozjede', async () => {
+test('a write in range passes and the machine runs up', async () => {
   assert.equal((await write('Pump.SpeedSetpoint', DataType.Double, 1200)).value, StatusCodes.Good.value);
   assert.equal((await write('Pump.Running', DataType.Boolean, true)).value, StatusCodes.Good.value);
-  await new Promise((r) => setTimeout(r, 1500)); // několik kroků modelu (tick 200 ms)
+  await new Promise((r) => setTimeout(r, 1500)); // several model steps (tick 200 ms)
   const speed = (await read('Pump.Speed')).value.value;
-  assert.ok(speed > 500, `otáčky ${speed}`);
+  assert.ok(speed > 500, `speed ${speed}`);
 });
 
-test('zápis mimo rozsah je odmítnut', async () => {
+test('a write out of range is rejected', async () => {
   const cases = [
     ['Pump.SpeedSetpoint', DataType.Double, 1800.5],
     ['Pump.SpeedSetpoint', DataType.Double, -10],
@@ -81,10 +81,10 @@ test('zápis mimo rozsah je odmítnut', async () => {
     const status = await write(id, type, value);
     assert.equal(status.value, StatusCodes.BadOutOfRange.value, `${id} = ${value}: ${status.name}`);
   }
-  assert.equal((await read('Pump.SpeedSetpoint')).value.value, 1200, 'hodnota zůstala');
+  assert.equal((await read('Pump.SpeedSetpoint')).value.value, 1200, 'the value stayed');
 });
 
-test('FaultType mimo režim ručně je odmítnut, v režimu ručně projde', async () => {
+test('FaultType is rejected outside manual mode and accepted in manual mode', async () => {
   assert.equal((await write('Simulation.FaultMode', DataType.Int32, 0)).value, StatusCodes.Good.value);
   assert.equal((await write('Simulation.FaultType', DataType.Int32, 3)).value, StatusCodes.BadInvalidState.value);
   assert.equal((await write('Simulation.FaultMode', DataType.Int32, 1)).value, StatusCodes.Good.value);
@@ -93,7 +93,7 @@ test('FaultType mimo režim ručně je odmítnut, v režimu ručně projde', asy
   assert.equal((await read('Simulation.FaultActive')).value.value, true);
 });
 
-test('server přijímá spojení jen z tohoto počítače (127.0.0.1)', async () => {
+test('the server accepts connections only from this computer (127.0.0.1)', async () => {
   const addresses = Object.values(os.networkInterfaces())
     .flat()
     .filter((a) => a && a.family === 'IPv4' && !a.internal)
@@ -103,7 +103,7 @@ test('server přijímá spojení jen z tohoto počítače (127.0.0.1)', async ()
       const socket = net.connect({ host: address, port: PORT, timeout: 2000 });
       socket.once('connect', () => {
         socket.destroy();
-        resolve('připojeno');
+        resolve('connected');
       });
       socket.once('error', (error) => resolve(error.code));
       socket.once('timeout', () => {
@@ -111,11 +111,11 @@ test('server přijímá spojení jen z tohoto počítače (127.0.0.1)', async ()
         resolve('timeout');
       });
     });
-    assert.notEqual(result, 'připojeno', `${address}:${PORT} nesmí přijmout spojení`);
+    assert.notEqual(result, 'connected', `${address}:${PORT} must not accept a connection`);
   }
 });
 
-test('tagy jen pro čtení nejdou zapsat', async () => {
+test('read-only tags cannot be written', async () => {
   const status = await write('Pump.Speed', DataType.Double, 100);
   assert.notEqual(status.value, StatusCodes.Good.value);
 });

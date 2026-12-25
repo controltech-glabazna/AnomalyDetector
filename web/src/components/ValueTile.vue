@@ -1,5 +1,5 @@
 <script setup>
-// Dlaždice s aktuální hodnotou veličiny. Barevný proužek = barva veličiny v grafu.
+// Tile with the current value of a quantity. The colour strip = colour of the quantity in the chart.
 import { formatNumber } from '../charts/helpers.js';
 
 defineProps({
@@ -7,7 +7,7 @@ defineProps({
   value: { type: Number, default: null },
   unit: { type: String, default: '' },
   decimals: { type: Number, default: 1 },
-  color: { type: String, required: true }, // CSS proměnná, např. '--chart-speed'
+  color: { type: String, required: true }, // CSS variable, e.g. '--chart-speed'
   note: { type: String, default: '' },
 });
 </script>

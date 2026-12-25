@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Simulátor čerpadla s motorem (OPC UA) a zrychlené generování dat",
+  "description": "Simulator of a pump with a motor (OPC UA) and accelerated data generation",
   "scripts": {
     "start": "node src/server.js",
     "generate": "node src/generate.js",

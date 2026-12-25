@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Web: stránka Stroj",
+  "description": "Web: the Machine and Anomalies pages",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -1,6 +1,6 @@
-// Model čerpadla s elektromotorem. Nezávisí na OPC UA:
-// step() vždy posune stroj o 1 sekundu, živý server ho volá jednou za sekundu,
-// generátor CSV co nejrychleji za sebou.
+// Model of a pump with an electric motor. It does not depend on OPC UA:
+// step() always moves the machine by 1 second; the live server calls it once per second,
+// the CSV generator as fast as possible in a row.
 
 import { createRandom, deriveSeed } from './random.js';
 import { OperatingProgram } from './program.js';
@@ -8,29 +8,29 @@ import { FaultController, FaultMode, FaultType } from './faults.js';
 import { VibrationGenerator, WAVEFORM_LENGTH } from './vibration.js';
 import { NOMINAL_SPEED, MAX_SETPOINT, AMBIENT_TEMPERATURE } from './constants.js';
 
-const SPEED_TAU = 2; // časová konstanta otáček, s
-const THERMAL_TAU = 300; // časová konstanta teploty, s (asi 5 minut)
+const SPEED_TAU = 2; // speed time constant, s
+const THERMAL_TAU = 300; // temperature time constant, s (about 5 minutes)
 
-const NOMINAL_PRESSURE = 4; // bar při jmenovitých otáčkách
-const IDLE_CURRENT = 4; // A, proud zapnutého motoru bez zátěže
-const LOAD_CURRENT = 10; // A navíc při jmenovitých otáčkách (celkem 14 A)
+const NOMINAL_PRESSURE = 4; // bar at nominal speed
+const IDLE_CURRENT = 4; // A, current of the motor when on but without load
+const LOAD_CURRENT = 10; // extra A at nominal speed (14 A in total)
 const NOMINAL_CURRENT = IDLE_CURRENT + LOAD_CURRENT;
-const NOMINAL_TEMPERATURE_RISE = 38; // °C nad okolím při jmenovitém proudu (22 + 38 = 60 °C)
+const NOMINAL_TEMPERATURE_RISE = 38; // °C above ambient at nominal current (22 + 38 = 60 °C)
 
-// pomalé kolísání zátěže kolem 1,0 se směrodatnou odchylkou asi 1 %
-const LOAD_REVERSION = 1 / 600; // za jak dlouho se zátěž vrací ke střední hodnotě (~10 min)
+// slow load variation around 1.0 with a standard deviation of about 1 %
+const LOAD_REVERSION = 1 / 600; // how fast the load returns to its mean value (~10 min)
 const LOAD_STEP = 0.01 * Math.sqrt(2 * LOAD_REVERSION);
 
-// projevy poruch při plné síle
-const CLOG_PRESSURE_DROP = 0.5; // tlak −50 %
-const CLOG_LOAD_DROP = 0.3; // zátěžová složka proudu −30 %
+// fault effects at full severity
+const CLOG_PRESSURE_DROP = 0.5; // pressure −50 %
+const CLOG_LOAD_DROP = 0.3; // load component of the current −30 %
 const BEARING_TEMPERATURE_RISE = 25; // °C
 const BEARING_CURRENT_RISE = 1; // A
 
-// šum měření (směrodatná odchylka)
+// measurement noise (standard deviation)
 const NOISE = { speed: 0.5, pressure: 0.01, current: 0.05, temperature: 0.05 };
 
-/** Výsledek kontroly zápisu: null = v pořádku, jinak kód chyby. */
+/** Result of the write check: null = OK, otherwise an error code. */
 export const WriteError = {
   OUT_OF_RANGE: 'out_of_range',
   TYPE_MISMATCH: 'type_mismatch',
@@ -42,47 +42,47 @@ export class PumpModel {
   /** @param {{seed?: number}} [options] */
   constructor({ seed = 1 } = {}) {
     this.seed = seed;
-    // každá část má vlastní náhodu, aby se navzájem neovlivňovaly
+    // each part has its own randomness, so that they do not affect one another
     this.noiseRng = createRandom(deriveSeed(seed, 'noise'));
     this.loadRng = createRandom(deriveSeed(seed, 'load'));
     this.program = new OperatingProgram(createRandom(deriveSeed(seed, 'program')));
     this.faults = new FaultController(createRandom(deriveSeed(seed, 'faults')));
     this.vibration = new VibrationGenerator(createRandom(deriveSeed(seed, 'vibration')));
 
-    this.time = 0; // počet uplynulých sekund
+    this.time = 0; // number of elapsed seconds
 
-    // ovládání
+    // controls
     this.running = false;
     this.speedSetpoint = NOMINAL_SPEED;
     this.programActive = false;
 
-    // skutečný stav stroje
+    // actual state of the machine
     this.speed = 0;
     this.load = 1;
-    this.temperature = AMBIENT_TEMPERATURE; // skutečná teplota (bez šumu a poruch senzoru)
+    this.temperature = AMBIENT_TEMPERATURE; // actual temperature (without noise and sensor faults)
 
-    // naměřené hodnoty (to, co vidí OPC UA klient)
+    // measured values (what an OPC UA client sees)
     this.measured = { speed: 0, pressure: 0, current: 0, temperature: AMBIENT_TEMPERATURE };
     this.frozenTemperature = null;
     this.waveform = new Float32Array(WAVEFORM_LENGTH);
   }
 
-  /** Posune stroj o 1 sekundu. */
+  /** Moves the machine by 1 second. */
   step() {
     this.time++;
 
-    // 1) program provozu nastaví povely
+    // 1) the operating program sets the commands
     if (this.programActive) {
       const command = this.program.next({ running: this.running, speedSetpoint: this.speedSetpoint });
       this.running = command.running;
       this.speedSetpoint = command.speedSetpoint;
     }
 
-    // 2) rozvoj poruchy
+    // 2) fault development
     this.faults.step();
     const fx = this.faults.effects();
 
-    // 3) fyzika stroje
+    // 3) physics of the machine
     const target = this.running ? this.speedSetpoint : 0;
     this.speed += (target - this.speed) * (1 - Math.exp(-1 / SPEED_TAU));
     if (target === 0 && this.speed < 0.5) this.speed = 0;
@@ -90,28 +90,28 @@ export class PumpModel {
     this.load += (1 - this.load) * LOAD_REVERSION + LOAD_STEP * this.loadRng.normal();
 
     const ratio = this.speed / NOMINAL_SPEED;
-    const bearingLate = fx.bearing * fx.bearing; // teplota a proud přicházejí až s pokročilým opotřebením
+    const bearingLate = fx.bearing * fx.bearing; // temperature and current react only once the wear is advanced
 
-    // tlak roste s druhou mocninou otáček
+    // pressure grows with the square of the speed
     const pressure = NOMINAL_PRESSURE * ratio * ratio * this.load * (1 - CLOG_PRESSURE_DROP * fx.clog);
-    // proud: magnetizace + zátěž (moment čerpadla roste s druhou mocninou otáček)
+    // current: magnetisation + load (the pump torque grows with the square of the speed)
     const motorCurrent = this.running
       ? IDLE_CURRENT + LOAD_CURRENT * ratio * ratio * this.load * (1 - CLOG_LOAD_DROP * fx.clog)
       : 0;
-    // ložisko: proud navíc na překonání tření
+    // bearing: extra current to overcome friction
     const current = this.running ? motorCurrent + BEARING_CURRENT_RISE * bearingLate : 0;
-    // teplota se zpožděním míří k ustálené hodnotě danou ztrátami v motoru (~ proud²)
-    // a teplem z tření ložiska (to už v sobě zahrnuje i jeho proud navíc)
+    // the temperature moves with a delay towards a steady value given by the motor losses (~ current²)
+    // and by the heat from bearing friction (which already includes its extra current)
     const steadyTemperature =
       AMBIENT_TEMPERATURE + NOMINAL_TEMPERATURE_RISE * (motorCurrent / NOMINAL_CURRENT) ** 2 + BEARING_TEMPERATURE_RISE * bearingLate;
     this.temperature += (steadyTemperature - this.temperature) * (1 - Math.exp(-1 / THERMAL_TAU));
 
-    // 4) měření se šumem a poruchami senzoru
+    // 4) measurement with noise and sensor faults
     const n = this.noiseRng;
     const previousTemperature = this.measured.temperature;
     let measuredTemperature = this.temperature + NOISE.temperature * n.normal() + fx.spikeDegrees;
     if (fx.frozen) {
-      // zamrzlý senzor drží přesně poslední naměřenou hodnotu
+      // a frozen sensor holds exactly the last measured value
       if (this.frozenTemperature === null) this.frozenTemperature = previousTemperature;
       measuredTemperature = this.frozenTemperature;
     } else {
@@ -125,11 +125,11 @@ export class PumpModel {
       temperature: measuredTemperature,
     };
 
-    // 5) kmitání
+    // 5) vibration
     this.waveform = this.vibration.generate({ speed: this.speed, bearing: fx.bearing, clog: fx.clog });
   }
 
-  /** Všechny tagy, jak je ukazuje OPC UA server. */
+  /** All tags as the OPC UA server shows them. */
   read() {
     return {
       Pump: {
@@ -154,17 +154,17 @@ export class PumpModel {
   }
 
   /**
-   * Zápis tagu (stejná pravidla platí pro OPC UA).
-   * @param {string} name název tagu, např. 'SpeedSetpoint'
+   * Tag write (the same rules apply to OPC UA).
+   * @param {string} name tag name, e.g. 'SpeedSetpoint'
    * @param {boolean|number} value
-   * @returns {string|null} null = zapsáno, jinak kód z WriteError
+   * @returns {string|null} null = written, otherwise a code from WriteError
    */
   write(name, value) {
     switch (name) {
       case 'Running':
         if (typeof value !== 'boolean') return WriteError.TYPE_MISMATCH;
         this.running = value;
-        this.programActive = false; // ruční změna vypne program
+        this.programActive = false; // a manual change turns the program off
         return null;
 
       case 'SpeedSetpoint':

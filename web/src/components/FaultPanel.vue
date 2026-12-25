@@ -1,30 +1,30 @@
 <script setup>
-// Poruchy: režim Žádné / Ručně / Náhodně, při „Ručně“ typ, síla a zrychlení.
+// Faults: mode None / Manual / Random, in "Manual" also type, severity and speedup.
 import { computed, ref, watch } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber } from '../charts/helpers.js';
 
 const MODES = [
-  { value: 0, label: 'Žádné' },
-  { value: 1, label: 'Ručně' },
-  { value: 2, label: 'Náhodně' },
+  { value: 0, label: 'None' },
+  { value: 1, label: 'Manual' },
+  { value: 2, label: 'Random' },
 ];
 const TYPES = [
-  { value: 1, label: 'Špička teploty' },
-  { value: 2, label: 'Opotřebení ložiska' },
-  { value: 3, label: 'Ucpané sání' },
-  { value: 4, label: 'Zamrzlý senzor' },
+  { value: 1, label: 'Sensor spike' },
+  { value: 2, label: 'Bearing wear' },
+  { value: 3, label: 'Clogged intake' },
+  { value: 4, label: 'Frozen sensor' },
 ];
-const TYPE_NAMES = { 0: 'žádná', 1: 'špička teploty', 2: 'opotřebení ložiska', 3: 'ucpané sání', 4: 'zamrzlý senzor' };
+const TYPE_NAMES = { 0: 'none', 1: 'sensor spike', 2: 'bearing wear', 3: 'clogged intake', 4: 'frozen sensor' };
 
 const { state, sendCommand, canControl } = useMachine();
 const record = computed(() => state.lastRecord);
 const mode = computed(() => record.value?.faultMode ?? 0);
-// během učení jsou poruchy zamčené
+// faults are locked during training
 const locked = computed(() => state.status?.detector?.faultsLocked === true);
 const enabled = computed(() => canControl.value && !locked.value);
 
-// rozepsané hodnoty síly a zrychlení
+// severity and speedup being edited
 const severity = ref(100);
 const speedup = ref(1);
 watch(() => record.value?.faultSeverity, (v) => v != null && (severity.value = v), { immediate: true });
@@ -33,23 +33,23 @@ watch(() => record.value?.faultSpeedup, (v) => v != null && (speedup.value = v),
 const error = ref('');
 async function send(tag, value) {
   error.value = '';
-  const result = await sendCommand(tag, value); // rozsah zkontroluje backend
+  const result = await sendCommand(tag, value); // the backend checks the range
   if (!result.ok) error.value = result.error;
 }
 
 const statusText = computed(() => {
   const r = record.value;
   if (!r) return '–';
-  if (!r.faultActive) return mode.value === 2 ? 'Teď neběží, další přijde náhodně' : 'Žádná porucha neběží';
-  return `Běží: ${TYPE_NAMES[r.faultType]}, síla ${formatNumber(r.faultSeverity, 0)} %, rozvinutí ${formatNumber(r.faultLevel, 0)} %`;
+  if (!r.faultActive) return mode.value === 2 ? 'None now, the next one comes at random' : 'No fault is running';
+  return `Running: ${TYPE_NAMES[r.faultType]}, severity ${formatNumber(r.faultSeverity, 0)} %, developed ${formatNumber(r.faultLevel, 0)} %`;
 });
 </script>
 
 <template>
   <section class="panel">
-    <h2>Poruchy</h2>
+    <h2>Faults</h2>
 
-    <div class="segmented" role="group" aria-label="Režim poruch">
+    <div class="segmented" role="group" aria-label="Fault mode">
       <button
         v-for="m in MODES"
         :key="m.value"
@@ -62,7 +62,7 @@ const statusText = computed(() => {
       </button>
     </div>
 
-    <p v-if="locked" class="locked">Poruchy jsou během učení zamčené.</p>
+    <p v-if="locked" class="locked">Faults are locked during training.</p>
     <p class="status" :class="{ active: record?.faultActive }">{{ statusText }}</p>
 
     <template v-if="mode === 1">
@@ -78,22 +78,22 @@ const statusText = computed(() => {
         </button>
       </div>
       <button class="repair" :disabled="!enabled || !record?.faultActive" @click="send('faultType', 0)">
-        Opravit (vypnout poruchu)
+        Repair (turn the fault off)
       </button>
 
       <div class="field row">
-        <span class="name">Síla</span>
+        <span class="name">Severity</span>
         <input v-model.number="severity" type="number" min="0" max="100" step="5" :disabled="!enabled" @keyup.enter="send('faultSeverity', severity)" />
         <span class="muted">%</span>
-        <button :disabled="!enabled" @click="send('faultSeverity', severity)">Nastavit</button>
+        <button :disabled="!enabled" @click="send('faultSeverity', severity)">Set</button>
       </div>
       <div class="field row">
-        <span class="name">Zrychlení</span>
+        <span class="name">Speedup</span>
         <input v-model.number="speedup" type="number" min="1" max="10000" step="1" :disabled="!enabled" @keyup.enter="send('faultSpeedup', speedup)" />
         <span class="muted">×</span>
-        <button :disabled="!enabled" @click="send('faultSpeedup', speedup)">Nastavit</button>
+        <button :disabled="!enabled" @click="send('faultSpeedup', speedup)">Set</button>
       </div>
-      <p class="hint muted">Zrychluje jen rozvoj poruchy, ne čas stroje.</p>
+      <p class="hint muted">Speeds up only the fault development, not the machine time.</p>
     </template>
 
     <p v-if="error" class="error">{{ error }}</p>

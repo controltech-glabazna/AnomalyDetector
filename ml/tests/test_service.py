@@ -1,4 +1,4 @@
-"""API služby: /score přijme jen pět veličin, nic ze složky Simulation."""
+"""Service API: /score accepts only the five quantities, nothing from the Simulation folder."""
 
 import numpy as np
 import pytest
@@ -14,7 +14,7 @@ from anomaly.service import HOST, create_app
 
 @pytest.fixture
 def client(tmp_path):
-    # malý „naučený“ model s náhodnými váhami stačí na kontrolu API
+    # a small "trained" model with random weights is enough to check the API
     normalizer = Normalizer(np.zeros(5), np.ones(5), np.zeros(5), np.ones(5))
     thresholds = {"per_regime": [[1.0] * 5, [1.0] * 5], "volatility_band": {"lo": [-100.0] * 5, "hi": [100.0] * 5}}
     model = Autoencoder(*model_sizes(DEFAULT_CONFIG))
@@ -41,8 +41,8 @@ def test_score_accepts_exactly_five_quantities(client):
     assert set(body["contributions"]) == set(QUANTITIES)
     assert set(body["expected"]) == set(QUANTITIES)
     assert set(body["ratios"]) == set(QUANTITIES)
-    assert body["score"] == pytest.approx(max(body["ratios"].values()))  # skóre = největší poměr
-    # podrobnosti pro popis odchylky: poměr hodnot, poměr kolísání a směr u každé veličiny
+    assert body["score"] == pytest.approx(max(body["ratios"].values()))  # score = the largest ratio
+    # details for describing the deviation: value ratio, fluctuation ratio and direction of each quantity
     assert set(body["details"]) == set(QUANTITIES)
     for d in body["details"].values():
         assert d["direction"] in ("above", "below")
@@ -57,7 +57,7 @@ def test_score_rejects_simulation_tags(client, extra):
     payload = window()
     payload[extra] = [1.0] * 60
     response = client.post("/score", json=payload)
-    assert response.status_code == 422, f"{extra} nesmí projít"
+    assert response.status_code == 422, f"{extra} must not pass"
 
 
 def test_score_rejects_wrong_window_length(client):

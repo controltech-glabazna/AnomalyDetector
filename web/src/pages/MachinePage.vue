@@ -1,5 +1,5 @@
 <script setup>
-// Stránka Stroj: aktuální hodnoty, grafy za 30 minut, kmitání, ovládání, poruchy a detektor.
+// Machine page: current values, 30-minute charts, vibration, controls, faults and the detector.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber } from '../charts/helpers.js';
@@ -18,24 +18,24 @@ const r = computed(() => state.lastRecord ?? {});
 <template>
   <main class="layout">
     <div class="tiles data">
-      <ValueTile label="Otáčky" :value="r.speed" unit="ot/min" :decimals="0" color="--chart-speed" :note="r.speedSetpoint != null ? `žádané ${formatNumber(r.speedSetpoint, 0)}` : ''" />
-      <ValueTile label="Tlak" :value="r.pressure" unit="bar" :decimals="2" color="--chart-pressure" />
-      <ValueTile label="Proud" :value="r.current" unit="A" :decimals="1" color="--chart-current" />
-      <ValueTile label="Teplota" :value="r.temperature" unit="°C" :decimals="1" color="--chart-temperature" />
-      <ValueTile label="RMS kmitání" :value="r.rms" unit="mm/s" :decimals="2" color="--chart-rms" />
-      <ValueTile label="Crest factor" :value="r.crest" :decimals="2" color="--chart-crest" note="špička / RMS" />
+      <ValueTile label="Speed" :value="r.speed" unit="rpm" :decimals="0" color="--chart-speed" :note="r.speedSetpoint != null ? `setpoint ${formatNumber(r.speedSetpoint, 0)}` : ''" />
+      <ValueTile label="Pressure" :value="r.pressure" unit="bar" :decimals="2" color="--chart-pressure" />
+      <ValueTile label="Current" :value="r.current" unit="A" :decimals="1" color="--chart-current" />
+      <ValueTile label="Temperature" :value="r.temperature" unit="°C" :decimals="1" color="--chart-temperature" />
+      <ValueTile label="Vibration RMS" :value="r.rms" unit="mm/s" :decimals="2" color="--chart-rms" />
+      <ValueTile label="Crest factor" :value="r.crest" :decimals="2" color="--chart-crest" note="peak / RMS" />
     </div>
 
     <div class="main">
       <section class="panel data">
-        <h2>Posledních 30 minut</h2>
+        <h2>Last 30 minutes</h2>
         <div class="chart-grid">
           <TimeChart v-for="c in MACHINE_CHARTS" :key="c.title" v-bind="c" />
         </div>
       </section>
 
       <section class="panel data">
-        <h2>Kmitání, poslední 1 s (2048 vzorků)</h2>
+        <h2>Vibration, last 1 s (2,048 samples)</h2>
         <WaveformChart />
       </section>
     </div>

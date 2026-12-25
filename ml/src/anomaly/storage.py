@@ -1,4 +1,4 @@
-"""Uložení a načtení naučeného modelu (složka data/model/)."""
+"""Saving and loading the trained model (folder data/model/)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from pathlib import Path
 
 import torch
 
-from .config import FIRST_VERSION
+from .config import FIRST_VERSION, with_current_name
 from .features import Normalizer
 from .model import Autoencoder
 from .scoring import model_sizes
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-# složka s daty jde změnit proměnnou prostředí DATA_DIR
+# the data folder can be changed with the environment variable DATA_DIR
 DATA_DIR = Path(os.environ.get("DATA_DIR", PROJECT_ROOT / "data")).resolve()
 MODEL_DIR_NAME = "model"
 
@@ -24,11 +24,11 @@ MODEL_DIR_NAME = "model"
 class TrainedModel:
     model: Autoencoder
     normalizer: Normalizer
-    config: dict  # nastavení detektoru (config.py)
-    thresholds: dict  # hranice určené z odložené části
-    meta: dict  # informace o učení (seed, počty oken, rozdělení, ...)
+    config: dict  # detector configuration (config.py)
+    thresholds: dict  # limits set from the held-out part
+    meta: dict  # information about the training (seed, numbers of windows, split, ...)
 
-    # skóre je vždy poměr k hranici, hranice je tedy 1
+    # the score is always a ratio to the limit, so the limit is 1
     threshold: float = 1.0
 
 
@@ -37,10 +37,10 @@ def model_dir(data_dir: Path = DATA_DIR) -> Path:
 
 
 def save(trained: TrainedModel, data_dir: Path = DATA_DIR, folder: Path | None = None) -> Path:
-    """Uloží váhy sítě (model.pt) a nastavení, normalizaci, hranice a popis učení (model.json)."""
+    """Saves the network weights (model.pt) and the configuration, normalisation, limits and training description (model.json)."""
     folder = folder or model_dir(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    # nejdřív do dočasných souborů a pak přejmenovat, aby nikdy nezůstal napůl zapsaný model
+    # first to temporary files, then rename, so that a half-written model is never left behind
     weights_tmp, info_tmp = folder / "model.pt.tmp", folder / "model.json.tmp"
     torch.save(trained.model.state_dict(), weights_tmp)
     info = {
@@ -56,16 +56,16 @@ def save(trained: TrainedModel, data_dir: Path = DATA_DIR, folder: Path | None =
 
 
 def load(data_dir: Path = DATA_DIR, folder: Path | None = None) -> TrainedModel | None:
-    """Načte uložený model. Když žádný není, vrátí None."""
+    """Loads the saved model. Returns None when there is none."""
     folder = folder or model_dir(data_dir)
     weights, info_path = folder / "model.pt", folder / "model.json"
     if not weights.exists() or not info_path.exists():
         return None
     info = json.loads(info_path.read_text(encoding="utf-8"))
-    config = info.get("config", FIRST_VERSION)
+    config = with_current_name(info.get("config", FIRST_VERSION))
     if "volatility_band" in config and isinstance(config["volatility_band"], list):
         config["volatility_band"] = tuple(config["volatility_band"])
-    # model uložený první verzí měl jen jednu hranici pod klíčem "threshold"
+    # a model saved by the first version had only one limit, under the key "threshold"
     thresholds = info.get("thresholds") or {"global": float(info["threshold"])}
     model = Autoencoder(*model_sizes(config))
     model.load_state_dict(torch.load(weights, weights_only=True))

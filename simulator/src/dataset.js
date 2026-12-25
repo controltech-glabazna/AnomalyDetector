@@ -1,14 +1,14 @@
-// Zrychlené generování dat: stejný model jako živý server, vždy krok 1 sekunda, jen bez čekání.
+// Accelerated data generation: the same model as the live server, always a 1-second step, just without waiting.
 
 import { PumpModel } from './model/pump.js';
 import { FaultMode } from './model/faults.js';
 import { rms } from '../../shared/signal.js';
 
 /**
- * Spočítá zadanou dobu provozu podle programu a vrátí CSV jako string.
+ * Computes the given operating time following the operating program and returns the CSV as a string.
  * @param {{seconds: number, seed: number, faults?: boolean}} options
- *   faults = true zapne režim „náhodně“ a přidá sloupce fault_type, fault_level
- *   faultSeverity = pevná síla poruch v % (jinak náhodně 50 až 100 %)
+ *   faults = true turns on the "random" mode and adds the columns fault_type, fault_level
+ *   faultSeverity = fixed fault severity in % (otherwise random, 50 to 100 %)
  */
 export function generateCsv({ seconds, seed, faults = false, faultSeverity = null }) {
   const model = new PumpModel({ seed });

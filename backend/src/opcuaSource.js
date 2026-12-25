@@ -1,6 +1,6 @@
-// Spojení se simulátorem přes OPC UA: odběr tagů, zápis povelů a samostatné znovupřipojení.
-// Při jakémkoli výpadku se celé spojení zahodí a za chvíli se naváže znovu od začátku.
-// Je to jednodušší a spolehlivější než obnovovat starou relaci po restartu simulátoru.
+// Connection to the simulator over OPC UA: tag subscription, command writes and automatic reconnection.
+// On any outage the whole connection is dropped and soon established again from scratch.
+// That is simpler and more reliable than restoring an old session after a simulator restart.
 
 import { EventEmitter } from 'node:events';
 import {
@@ -19,13 +19,13 @@ import { MEASURED_TAGS, STATE_TAGS } from './tags.js';
 
 const DATA_TYPES = { boolean: DataType.Boolean, int: DataType.Int32, number: DataType.Double };
 
-/** Promise, který po `ms` milisekundách skončí chybou (aby nic nečekalo věčně). */
+/** A promise that rejects after `ms` milliseconds (so that nothing waits forever). */
 function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
 }
 
 /**
- * Události:
+ * Events:
  * - 'status' (status: 'connecting' | 'connected' | 'disconnected')
  * - 'measured' (key, value, sourceTimeMs)
  * - 'state' (key, value)
@@ -40,7 +40,7 @@ export class OpcuaSource extends EventEmitter {
     this.session = null;
     this.stopped = true;
     this.reconnectTimer = null;
-    this.generation = 0; // číslo pokusu; události ze starých spojení se ignorují
+    this.generation = 0; // attempt number; events from old connections are ignored
   }
 
   start() {
@@ -55,14 +55,14 @@ export class OpcuaSource extends EventEmitter {
     this.#setStatus('disconnected');
   }
 
-  /** Zahodí spojení a naváže nové (volá se i z hlídače, když nechodí data). */
+  /** Drops the connection and makes a new one (also called by the watchdog when no data arrives). */
   restart() {
     if (this.stopped) return;
     this.#scheduleReconnect(0);
   }
 
   /**
-   * Zapíše hodnotu do simulátoru.
+   * Writes a value to the simulator.
    * @returns {Promise<{ok: boolean, status: string}>}
    */
   async write(tag, value) {
@@ -97,7 +97,7 @@ export class OpcuaSource extends EventEmitter {
         applicationName: 'PumpBackend',
         endpointMustExist: false,
         keepSessionAlive: true,
-        // vlastní znovupřipojení řešíme sami, knihovna to zkusí jen jednou
+        // we handle reconnection ourselves, the library tries only once
         connectionStrategy: { maxRetry: 0, initialDelay: 500, maxDelay: 1000 },
       });
       this.client = client;
@@ -123,7 +123,7 @@ export class OpcuaSource extends EventEmitter {
       subscription.on('terminated', onLost);
       subscription.on('internal_error', onLost);
 
-      // hlásit každou novou hodnotu, i když je stejná jako předchozí (změnil se čas zdroje)
+      // report every new value, even if it equals the previous one (its source time has changed)
       const filter = new DataChangeFilter({
         trigger: DataChangeTrigger.StatusValueTimestamp,
         deadbandType: DeadbandType.None,
@@ -157,7 +157,7 @@ export class OpcuaSource extends EventEmitter {
 
   #scheduleReconnect(delayMs) {
     if (this.stopped) return;
-    this.generation++; // staré spojení už nesmí nic hlásit
+    this.generation++; // the old connection must not report anything any more
     clearTimeout(this.reconnectTimer);
     this.#setStatus('disconnected');
     this.#teardown().finally(() => {

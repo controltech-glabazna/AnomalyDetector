@@ -1,7 +1,7 @@
-// Náhoda podle seedu. Stejný seed dá vždy stejnou posloupnost čísel,
-// takže jdou výsledky simulace zopakovat.
+// Randomness by seed. The same seed always gives the same sequence of numbers,
+// so simulation results can be repeated.
 
-/** Z textu udělá 32bitové číslo (hash FNV-1a). */
+/** Turns text into a 32-bit number (FNV-1a hash). */
 function hashString(text) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -12,22 +12,22 @@ function hashString(text) {
 }
 
 /**
- * Odvodí samostatný seed pro jednu část modelu (program, šum, poruchy...).
- * Každá část má vlastní posloupnost, takže např. zapnutí poruch nezmění program provozu.
+ * Derives a separate seed for one part of the model (program, noise, faults...).
+ * Each part has its own sequence, so e.g. turning faults on does not change the operating program.
  */
 export function deriveSeed(seed, label) {
   return hashString(`${seed}:${label}`);
 }
 
 /**
- * Vytvoří generátor náhodných čísel (algoritmus mulberry32).
+ * Creates a random number generator (mulberry32 algorithm).
  * @param {number} seed
  */
 export function createRandom(seed) {
   let state = seed >>> 0;
   let spareNormal = null;
 
-  /** Rovnoměrně v intervalu [0, 1). */
+  /** Uniform in the interval [0, 1). */
   function next() {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = state;
@@ -36,7 +36,7 @@ export function createRandom(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  /** Normální rozdělení se střední hodnotou 0 a směrodatnou odchylkou 1 (Box–Muller). */
+  /** Normal distribution with mean 0 and standard deviation 1 (Box–Muller). */
   function normal() {
     if (spareNormal !== null) {
       const value = spareNormal;
@@ -54,9 +54,9 @@ export function createRandom(seed) {
   return {
     next,
     normal,
-    /** Rovnoměrně v intervalu [min, max). */
+    /** Uniform in the interval [min, max). */
     uniform: (min, max) => min + (max - min) * next(),
-    /** Celé číslo v intervalu [min, max] včetně obou krajů. */
+    /** Integer in the interval [min, max], both ends included. */
     int: (min, max) => min + Math.floor(next() * (max - min + 1)),
   };
 }

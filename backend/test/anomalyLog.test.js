@@ -1,5 +1,5 @@
-// Seznam anomálií: zařazení hlášení (porucha, po opravě, doznívání, planý poplach),
-// překrytá porucha, počítání „x z n“ a „Nová ukázka“.
+// List of anomalies: classification of alarms (fault, after repair, lingering, false alarm),
+// covered fault, counting of "x of n" and "New demo".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnomalyLog } from '../src/anomalyLog.js';
 
-const S = 1000; // sekunda v ms
+const S = 1000; // one second in ms
 
-/** Pomocník: simuluje záznamy a výsledky detektoru po sekundách. */
+/** Helper: simulates records and detector results second by second. */
 function makeLog() {
-  let clock = 0; // simulované hodiny (ms)
+  let clock = 0; // simulated clock (ms)
   const log = new AnomalyLog({ file: null, now: () => clock });
   let net = false;
   let z = false;
@@ -32,7 +32,7 @@ function makeLog() {
   };
 }
 
-test('hlášení během poruchy = opravdová porucha se zpožděním', () => {
+test('an alarm during a fault = a real fault with a delay', () => {
   const m = makeLog();
   m.run(0, 99);
   m.setFault(2);
@@ -46,21 +46,21 @@ test('hlášení během poruchy = opravdová porucha se zpožděním', () => {
   assert.equal(m.log.stats().net.detected, 1);
 });
 
-test('hlášení po opravě, doznívání a planý poplach', () => {
+test('alarm after repair, lingering and false alarm', () => {
   const m = makeLog();
   m.setFault(3);
   m.run(0, 99);
   m.setFault(0);
   m.run(100, 129);
-  m.setNet(true); // 30 s po konci poruchy -> až po opravě
+  m.setNet(true); // 30 s after the end of the fault -> after repair
   m.run(130, 140);
   m.setNet(false);
   m.run(141, 400);
-  m.setNet(true); // 5 min po konci -> doznívání
+  m.setNet(true); // 5 min after the end -> lingering
   m.run(401, 410);
   m.setNet(false);
   m.run(411, 2000);
-  m.setNet(true); // daleko po poruše -> planý poplach
+  m.setNet(true); // long after the fault -> false alarm
   m.run(2001, 2010);
   const kinds = m.log.log.anomalies.map((a) => a.outcome.kind);
   assert.deepEqual(kinds, ['afterRepair', 'lingering', 'false']);
@@ -68,23 +68,23 @@ test('hlášení po opravě, doznívání a planý poplach', () => {
   assert.equal(stats.false, 1);
   assert.equal(stats.lingering, 1);
   assert.equal(stats.detected, 0);
-  assert.equal(stats.faultsCounted, 1, 'nezachycená porucha se po lhůtě počítá');
+  assert.equal(stats.faultsCounted, 1, 'an uncaught fault counts after the limit');
 });
 
-test('běžící nezachycená porucha se do x z n nepočítá, dokud neuplyne lhůta 60 s po konci', () => {
+test('a running uncaught fault is not counted in x of n until 60 s after its end', () => {
   const m = makeLog();
   m.setFault(4);
   m.run(0, 100);
-  assert.equal(m.log.stats().net.faultsCounted, 0, 'porucha běží');
+  assert.equal(m.log.stats().net.faultsCounted, 0, 'the fault is running');
   m.setFault(0);
   m.run(101, 150);
-  assert.equal(m.log.stats().net.faultsCounted, 0, 'ještě běží lhůta 60 s');
+  assert.equal(m.log.stats().net.faultsCounted, 0, 'the 60 s limit is still running');
   m.run(151, 170);
-  assert.equal(m.log.stats().net.faultsCounted, 1, 'po lhůtě je přehlédnutá');
+  assert.equal(m.log.stats().net.faultsCounted, 1, 'after the limit it is missed');
   assert.equal(m.log.stats().net.detected, 0);
 });
 
-test('zachycená porucha se počítá hned, i když ještě běží', () => {
+test('a caught fault counts at once, even while it is still running', () => {
   const m = makeLog();
   m.setFault(2);
   m.run(0, 20);
@@ -96,7 +96,7 @@ test('zachycená porucha se počítá hned, i když ještě běží', () => {
   assert.equal(stats.medianDelayMs, 21 * S);
 });
 
-test('porucha, která začne během běžícího hlášení, je překrytá a do úspěšnosti se nepočítá', () => {
+test('a fault that starts during a running alarm is covered and not counted in the success rate', () => {
   const m = makeLog();
   m.setNet(true);
   m.run(0, 10);
@@ -111,10 +111,10 @@ test('porucha, která začne během běžícího hlášení, je překrytá a do 
   const stats = m.log.stats();
   assert.equal(stats.net.faultsCounted, 0);
   assert.equal(stats.net.covered, 1);
-  assert.equal(stats.zscore.faultsCounted, 1, 'z-score v té chvíli nehlásil, porucha se mu počítá');
+  assert.equal(stats.zscore.faultsCounted, 1, 'z-score had no alarm at that moment, so the fault counts for it');
 });
 
-test('špička: hlášení do 60 s po jejím konci je zachycení', () => {
+test('spike: an alarm within 60 s after its end is a catch', () => {
   const m = makeLog();
   m.setFault(1);
   m.run(0, 2);
@@ -126,7 +126,7 @@ test('špička: hlášení do 60 s po jejím konci je zachycení', () => {
   assert.equal(m.log.stats().net.detected, 1);
 });
 
-test('síť a z-score se zapisují zvlášť', () => {
+test('the detector and z-score are recorded separately', () => {
   const m = makeLog();
   m.setZ(true);
   m.run(0, 10);
@@ -137,7 +137,7 @@ test('síť a z-score se zapisují zvlášť', () => {
   assert.equal(stats.net.alarms, 0);
 });
 
-test('Nová ukázka: starý soubor se přejmenuje s datem a časem, seznam začne prázdný', () => {
+test('New demo: the old file is renamed with the date and time, the list starts empty', () => {
   const dir = mkdtempSync(join(tmpdir(), 'anomaly-log-'));
   const file = join(dir, 'anomaly-log.json');
   const log = new AnomalyLog({ file });
@@ -148,11 +148,11 @@ test('Nová ukázka: starý soubor se přejmenuje s datem a časem, seznam začn
   assert.match(archived, /anomaly-log-\d{8}-\d{6}\.json$/);
   assert.ok(existsSync(archived));
   const old = JSON.parse(readFileSync(archived, 'utf8'));
-  assert.equal(old.anomalies.length, 1, 'starý seznam zůstal v přejmenovaném souboru');
+  assert.equal(old.anomalies.length, 1, 'the old list stayed in the renamed file');
   assert.equal(log.view().anomalies.length, 0);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).anomalies.length, 0);
   assert.equal(readdirSync(dir).length, 2);
-  // po restartu backendu se seznam načte
+  // after a backend restart the list is loaded
   const reloaded = new AnomalyLog({ file });
   assert.equal(reloaded.view().anomalies.length, 0);
   rmSync(dir, { recursive: true, force: true });

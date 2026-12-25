@@ -1,4 +1,4 @@
-/* Základní vzhled. Barvy jen přes proměnné z theme.css. */
+/* Basic look. Colours only through the variables from theme.css. */
 *,
 *::before,
 *::after {
@@ -92,7 +92,7 @@ input[type='range'] {
   margin: 8px 0 0;
 }
 
-/* uPlot: legenda a osy v barvách z theme.css */
+/* uPlot: legend and axes in the colours from theme.css */
 .uplot,
 .u-legend {
   font-family: inherit;
@@ -103,12 +103,12 @@ input[type='range'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* data nejsou aktuální: hodnoty a grafy zešednou (třída .stale je na celé stránce) */
+/* data out of date: values and charts turn grey (the class .stale is on the whole page) */
 .stale .data {
   filter: grayscale(1);
   opacity: 0.45;
 }
-/* stav v ovládání je jen poslední známý, ovládání je zamčené */
+/* the state in the controls is only the last known one, the controls are locked */
 .stale .side {
   filter: grayscale(1);
 }

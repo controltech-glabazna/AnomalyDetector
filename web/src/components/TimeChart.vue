@@ -1,7 +1,7 @@
 <script setup>
-// Graf veličiny za posledních 30 minut (uPlot).
-// Osa Y má pevný výchozí rozsah, rozšíří se jen při překročení. Výpadky dat jsou mezery.
-// Hodnota pod kurzorem se ukazuje v nadpisu grafu.
+// Chart of a quantity for the last 30 minutes (uPlot).
+// The Y axis has a fixed default range and expands only when exceeded. Data outages are gaps.
+// The value under the cursor is shown in the chart heading.
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import uPlot from 'uplot';
 import { useMachine } from '../composables/useMachine.js';
@@ -15,14 +15,14 @@ const props = defineProps({
   defaultRange: { type: Array, required: true },
   decimals: { type: Number, default: 1 },
   height: { type: Number, default: 140 },
-  /** jiný zdroj záznamů než historie stroje (funkce vracející array záznamů s t v ms) */
+  /** a record source other than the machine history (a function returning an array of records with t in ms) */
   source: { type: Function, default: null },
 });
 
 const WINDOW_S = 30 * 60;
 const { state, history, revision, detectionRevision } = useMachine();
 const container = ref(null);
-const readout = ref(''); // hodnota pod kurzorem
+const readout = ref(''); // value under the cursor
 let plot = null;
 let resizeObserver = null;
 
@@ -43,7 +43,7 @@ function makeOptions(width) {
     legend: { show: false },
     cursor: { points: { size: 8 }, drag: { x: false, y: false } },
     scales: {
-      // časové okno vždy končí „teď“, takže při výpadku je vpravo vidět mezera
+      // the time window always ends "now", so during an outage a gap shows on the right
       x: { time: true, range: () => [nowSeconds() - WINDOW_S, nowSeconds()] },
       y: { range: expandingRange(props.defaultRange) },
     },
@@ -52,7 +52,7 @@ function makeOptions(width) {
         ...axisStyle,
         space: 70,
         size: 28,
-        values: (u, ticks) => ticks.map((t) => new Date(t * 1000).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })),
+        values: (u, ticks) => ticks.map((t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
       },
       { ...axisStyle, size: 56, values: (u, ticks) => ticks.map((v) => formatNumber(v, Number.isInteger(v) ? 0 : 1)) },
     ],
@@ -63,7 +63,7 @@ function makeOptions(width) {
         stroke: cssVar(s.color),
         width: 2,
         dash: s.dash ? [6, 4] : undefined,
-        spanGaps: false, // přes výpadek nespojovat
+        spanGaps: false, // do not connect across an outage
         points: { show: false },
       })),
     ],
@@ -94,7 +94,7 @@ onMounted(() => {
   resizeObserver.observe(container.value);
 });
 
-// nová data nebo posun času -> překreslit
+// new data or time shift -> redraw
 watch([revision, detectionRevision, () => state.now], () => plot?.setData(data()));
 
 onBeforeUnmount(() => {
@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
   <section class="chart">
     <div class="head">
       <h3>{{ title }} <span v-if="unit" class="unit">{{ unit }}</span></h3>
-      <!-- u grafu s více čarami je vidět, která je která -->
+      <!-- in a chart with several lines, show which is which -->
       <span v-if="series.length > 1" class="keys">
         <span v-for="s in series" :key="s.key" class="key">
           <span class="swatch" :class="{ dash: s.dash }" :style="{ '--swatch': `var(${s.color})` }"></span>{{ s.label }}

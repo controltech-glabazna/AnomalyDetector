@@ -1,13 +1,13 @@
 /*
-  Všechny barvy webu na jednom místě, včetně barev grafů.
-  Světlý vzhled půjde přidat jako další blok, např. :root[data-theme='light'] { ... }.
-  Grafy čtou barvy z těchto proměnných (viz src/charts/colors.js).
-  Barvy veličin jsou z palety ověřené pro tmavý podklad, každá veličina má stále stejnou barvu.
+  All colours of the web in one place, including the chart colours.
+  A light look can be added as another block, e.g. :root[data-theme='light'] { ... }.
+  The charts read their colours from these variables (see cssVar in src/charts/helpers.js).
+  The quantity colours come from a palette verified for a dark background; each quantity always has the same colour.
 */
 :root {
   color-scheme: dark;
 
-  /* plochy a text */
+  /* surfaces and text */
   --color-page: #0b0b0b;
   --color-surface: #191919;
   --color-surface-raised: #232323;
@@ -16,14 +16,14 @@
   --color-text: #efefef;
   --color-text-muted: #9c9c9c;
 
-  /* ovládací prvky */
+  /* controls */
   --color-accent: #338ced;
   --color-accent-hover: #519ced;
   --color-on-accent: #ffffff;
   --color-control: #2c2c2c;
   --color-control-hover: #383838;
 
-  /* stavy */
+  /* states */
   --color-ok: #0aac23;
   --color-warning: #fbb315;
   --color-danger: #dc3c3d;
@@ -31,13 +31,13 @@
   --color-on-danger: #ffffff;
   --color-warning-surface: #3a2c0a;
 
-  /* grafy: rám */
+  /* charts: frame */
   --chart-grid: #303030;
   --chart-axis: #474747;
   --chart-text: #9c9c9c;
   --chart-cursor: #efefef;
 
-  /* grafy: veličiny */
+  /* charts: quantities */
   --chart-speed: #338ced;
   --chart-setpoint: #9c9c9c;
   --chart-pressure: #00a888;
@@ -47,13 +47,13 @@
   --chart-crest: #e24d8b;
   --chart-waveform: #9887ef;
 
-  /* grafy: stránka Anomálie */
-  --chart-score: #efefef; /* skóre anomálie */
-  --chart-expected: #9c9c9c; /* odhad sítě (přerušovaná čára) */
-  --chart-threshold: #fbb315; /* hranice 1 */
-  --chart-alarm-band: rgba(220, 60, 61, 0.22); /* úsek s hlášením sítě */
-  --lane-net: #dc3c3d; /* časová osa: hlášení sítě */
-  --lane-zscore: #f18a59; /* časová osa: hlášení z-score */
-  --lane-fault: #9887ef; /* časová osa: skutečná porucha ze simulátoru */
+  /* charts: the Anomalies page */
+  --chart-score: #efefef; /* anomaly score */
+  --chart-expected: #9c9c9c; /* detector estimate (dashed line) */
+  --chart-threshold: #fbb315; /* limit 1 */
+  --chart-alarm-band: rgba(220, 60, 61, 0.22); /* period with a detector alarm */
+  --lane-net: #dc3c3d; /* timeline: detector alarm */
+  --lane-zscore: #f18a59; /* timeline: z-score alarm */
+  --lane-fault: #9887ef; /* timeline: actual fault from the simulator */
   --lane-empty: #232323;
 }

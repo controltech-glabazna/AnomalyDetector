@@ -1,5 +1,5 @@
 <script setup>
-// Seznam anomálií hlášených sítí (nejnovější nahoře) a jejich výsledek podle skutečnosti ze simulátoru.
+// List of anomalies reported by the detector (newest first) and their outcome according to the simulator.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatTime } from '../charts/helpers.js';
@@ -25,13 +25,13 @@ function outcome(a) {
   const fault = FAULT_NAMES[o.faultType];
   switch (o.kind) {
     case 'fault':
-      return { text: `opravdová porucha: ${fault}`, note: `zpoždění ${Math.round(o.delay / 1000)} s`, cls: 'ok' };
+      return { text: `real fault: ${fault}`, note: `delay ${Math.round(o.delay / 1000)} s`, cls: 'ok' };
     case 'afterRepair':
-      return { text: `až po opravě: ${fault}`, note: 'hlášení začalo po konci poruchy', cls: 'warn' };
+      return { text: `after repair: ${fault}`, note: 'the alarm started after the fault ended', cls: 'warn' };
     case 'lingering':
-      return { text: 'doznívání po opravě', note: fault, cls: 'muted' };
+      return { text: 'lingering after repair', note: fault, cls: 'muted' };
     default:
-      return { text: 'planý poplach', note: '', cls: 'bad' };
+      return { text: 'false alarm', note: '', cls: 'bad' };
   }
 }
 
@@ -54,22 +54,22 @@ const rows = computed(() =>
 
 <template>
   <section class="panel list">
-    <h2>Seznam anomálií <span class="muted count">({{ rows.length }})</span></h2>
+    <h2>Anomaly list <span class="muted count">({{ rows.length }})</span></h2>
     <div class="scroll">
       <table v-if="rows.length">
         <thead>
           <tr>
-            <th>Začátek</th>
-            <th>Trvání</th>
-            <th>Hlavní veličina</th>
-            <th>Čeho se odchylka týká</th>
-            <th v-if="showTruth">Výsledek</th>
+            <th>Start</th>
+            <th>Duration</th>
+            <th>Main quantity</th>
+            <th>What the deviation concerns</th>
+            <th v-if="showTruth">Outcome</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(row, i) in rows" :key="i" :class="{ running: row.a.end === null }">
             <td class="num">{{ formatTime(row.a.start) }}</td>
-            <td class="num">{{ duration(row.a) }}<span v-if="row.a.end === null" class="live"> běží</span></td>
+            <td class="num">{{ duration(row.a) }}<span v-if="row.a.end === null" class="live"> running</span></td>
             <td>{{ row.main }}</td>
             <td>{{ row.text }}</td>
             <td v-if="showTruth">
@@ -79,7 +79,7 @@ const rows = computed(() =>
           </tr>
         </tbody>
       </table>
-      <p v-else class="muted">Zatím žádná anomálie.</p>
+      <p v-else class="muted">No anomalies yet.</p>
     </div>
   </section>
 </template>

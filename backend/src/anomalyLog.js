@@ -1,16 +1,16 @@
-// Seznam anomálií (hlášení sítě i z-score) a skutečných poruch ze simulátoru.
-// Ukládá se do data/anomaly-log.json a přežije restart backendu.
+// List of anomalies (alarms of both the detector and z-score) and of actual faults from the simulator.
+// Saved to data/anomaly-log.json, survives a backend restart.
 //
-// Skutečné poruchy se zjišťují z tagů Simulation (FaultActive, FaultType). Slouží JEN
-// k vyhodnocení, jestli hlášení odpovídalo poruše. Do služby sítě se nikdy neposílají.
+// Actual faults are taken from the Simulation tags (FaultActive, FaultType). They serve ONLY
+// to evaluate whether an alarm matched a fault. They are never sent to the detection service.
 //
-// Pravidla jsou stejná jako v testu (ml/src/anomaly/evaluate.py):
-// - zachyceno během poruchy: hlášení začne mezi začátkem a koncem poruchy (u špičky do 60 s po konci),
-// - až po opravě: hlášení začne do 60 s po konci poruchy,
-// - doznívání: hlášení začne do 15 min po konci poruchy (+60 s),
-// - planý poplach: jinak,
-// - překrytá porucha: když porucha začne, hlášení daného detektoru už běží; do úspěšnosti se nepočítá,
-// - porucha se do „x z n“ započítá, až když ji detektor zachytí, nebo až 60 s po jejím konci.
+// The rules are the same as in the test (ml/src/anomaly/evaluate.py):
+// - caught during the fault: the alarm starts between the start and end of the fault (for a spike up to 60 s after its end),
+// - after repair: the alarm starts within 60 s after the end of the fault,
+// - lingering: the alarm starts within 15 min after the end of the fault (+60 s),
+// - false alarm: anything else,
+// - covered fault: an alarm of the given detector is already running when the fault starts; not counted in the success rate,
+// - a fault enters "x of n" once the detector catches it, or 60 s after its end.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,7 +25,7 @@ function emptyLog(now) {
   return { startedAt: now, anomalies: [], faults: [] };
 }
 
-/** Datum a čas do názvu souboru: 20261225-171811. */
+/** Date and time for the file name: 20261225-171811. */
 function stamp(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
@@ -35,15 +35,15 @@ function stamp(ms) {
 export class AnomalyLog {
   /**
    * @param {object} options
-   * @param {string|null} options.file cesta k souboru (null = neukládat, testy)
+   * @param {string|null} options.file path to the file (null = do not save, tests)
    * @param {() => number} [options.now]
    */
   constructor({ file, now = () => Date.now(), onChange = () => {} }) {
     this.file = file;
     this.now = now;
-    this.onChange = onChange; // volá se po uložení změny (web dostane nový seznam)
+    this.onChange = onChange; // called after a change is saved (the web gets the new list)
     this.log = emptyLog(now());
-    this.active = { net: null, zscore: null }; // právě běžící hlášení (odkaz do log.anomalies)
+    this.active = { net: null, zscore: null }; // alarms running right now (reference into log.anomalies)
     this.openFault = null;
     this.lastDetectionT = null;
     this.saveTimer = null;
@@ -54,7 +54,7 @@ export class AnomalyLog {
     if (!this.file || !existsSync(this.file)) return;
     try {
       this.log = JSON.parse(readFileSync(this.file, 'utf8'));
-      // po restartu nic neběží: otevřené záznamy uzavřít
+      // nothing is running after a restart: close open records
       for (const a of this.log.anomalies) if (a.end === null) a.end = a.lastT ?? a.start;
       for (const f of this.log.faults) if (f.end === null) f.end = f.start;
     } catch {
@@ -77,15 +77,15 @@ export class AnomalyLog {
   }
 
   /**
-   * „Nová ukázka“: starý soubor přejmenuje s datem a časem a začne prázdný seznam.
-   * @returns {string|null} nový název starého souboru
+   * "New demo": renames the old file with the date and time and starts an empty list.
+   * @returns {string|null} new name of the old file
    */
   reset() {
     clearTimeout(this.saveTimer);
     let archived = null;
     if (this.file && existsSync(this.file)) {
       archived = join(dirname(this.file), `anomaly-log-${stamp(this.now())}.json`);
-      this.saveNow(); // aktuální stav do souboru, pak přejmenovat
+      this.saveNow(); // write the current state to the file, then rename it
       renameSync(this.file, archived);
     }
     this.log = emptyLog(this.now());
@@ -95,9 +95,9 @@ export class AnomalyLog {
     return archived;
   }
 
-  // --- skutečné poruchy (z tagů Simulation, jen k vyhodnocení) ---
+  // --- actual faults (from the Simulation tags, for evaluation only) ---
 
-  /** Volá se s každým záznamem ze simulátoru. */
+  /** Called with every record from the simulator. */
   onRecord(record) {
     const t = record.t;
     const active = record.faultActive === true && record.faultType > 0;
@@ -112,9 +112,9 @@ export class AnomalyLog {
         start: t,
         end: null,
         lastT: t,
-        // když hlášení detektoru už běží, je porucha překrytá a do úspěšnosti se nepočítá
+        // if an alarm of the detector is already running, the fault is covered and not counted in the success rate
         covered: { net: this.active.net !== null, zscore: this.active.zscore !== null },
-        detected: { net: null, zscore: null }, // zpoždění v ms, když detektor poruchu zachytil během ní
+        detected: { net: null, zscore: null }, // delay in ms, once the detector caught the fault while it lasted
       };
       this.log.faults.push(fault);
       this.openFault = fault;
@@ -123,13 +123,13 @@ export class AnomalyLog {
     if (this.openFault) this.openFault.lastT = t;
   }
 
-  // --- hlášení detektorů ---
+  // --- detector alarms ---
 
   /**
-   * Volá se s každým výsledkem sítě.
-   * @param {number} t čas okna (ms)
-   * @param {{net: boolean, zscore: boolean}} alarms platí hlášení?
-   * @param {object} details pro popis: { score, contributions, details } ze služby
+   * Called with every detection result.
+   * @param {number} t time of the window (ms)
+   * @param {{net: boolean, zscore: boolean}} alarms is the alarm on? (net = the detector)
+   * @param {object} details for the description: { score, contributions, details } from the service
    */
   onDetection(t, alarms, details) {
     this.lastDetectionT = t;
@@ -141,7 +141,7 @@ export class AnomalyLog {
     }
   }
 
-  /** Detektor přestal hlídat (výpadek dat, učení): běžící hlášení uzavřít. */
+  /** The detector stopped monitoring (data outage, training): close running alarms. */
   closeActive() {
     for (const detector of DETECTORS) if (this.active[detector]) this.#end(detector, this.active[detector].lastT);
   }
@@ -162,7 +162,7 @@ export class AnomalyLog {
     this.save();
   }
 
-  /** U sítě si pamatuje okamžik s nejvyšším skóre (hlavní veličina a popis odchylky). */
+  /** For the detector it remembers the moment with the highest score (main quantity and description of the deviation). */
   #update(anomaly, t, details) {
     anomaly.lastT = t;
     if (anomaly.detector !== 'net' || !details) return;
@@ -171,12 +171,12 @@ export class AnomalyLog {
     }
   }
 
-  /** Zařazení hlášení podle stejných pravidel jako v testu. */
+  /** Classifies an alarm by the same rules as the test. */
   #classify(detector, t) {
     const faults = this.log.faults;
     for (let i = faults.length - 1; i >= 0; i--) {
       const f = faults[i];
-      const end = f.end ?? Infinity; // běžící porucha
+      const end = f.end ?? Infinity; // a fault still running
       if (t < f.start) continue;
       const duringEnd = f.type === SPIKE ? end + DETECTION_MARGIN_MS : end;
       if (t <= duringEnd) {
@@ -186,23 +186,23 @@ export class AnomalyLog {
       }
       if (t <= end + DETECTION_MARGIN_MS) return { kind: 'afterRepair', faultType: f.type };
       if (t <= end + DETECTION_MARGIN_MS + LINGER_MS) return { kind: 'lingering', faultType: f.type };
-      break; // starší poruchy jsou ještě dál v minulosti
+      break; // older faults are even further in the past
     }
     return { kind: 'false' };
   }
 
-  // --- přehled pro web ---
+  // --- summary for the web ---
 
-  /** Statistika pro srovnání sítě a z-score. */
+  /** Statistics for comparing the detector with z-score. */
   stats() {
-    const now = this.now(); // lhůta 60 s běží v čase, i když detektor zrovna nehlídá
+    const now = this.now(); // the 60 s limit runs in real time, even when the detector is not monitoring
     const result = {};
     for (const detector of DETECTORS) {
       const alarms = this.log.anomalies.filter((a) => a.detector === detector);
       const counted = this.log.faults.filter((f) => {
         if (f.covered[detector]) return false;
-        if (f.detected[detector] !== null) return true; // zachycená se počítá hned
-        return f.end !== null && now > f.end + DETECTION_MARGIN_MS; // jinak až po uplynutí lhůty
+        if (f.detected[detector] !== null) return true; // a caught fault counts at once
+        return f.end !== null && now > f.end + DETECTION_MARGIN_MS; // otherwise only after the limit has passed
       });
       const delays = counted.map((f) => f.detected[detector]).filter((d) => d !== null).sort((a, b) => a - b);
       result[detector] = {
@@ -220,7 +220,7 @@ export class AnomalyLog {
     return result;
   }
 
-  /** Co se posílá na web. */
+  /** What is sent to the web. */
   view() {
     return {
       startedAt: this.log.startedAt,

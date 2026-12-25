@@ -1,7 +1,7 @@
-"""Hlášení anomálie se zpožděním (aby neblikalo) a z-score pro srovnání.
+"""Anomaly alarm with a delay (so that it does not flicker) and z-score for comparison.
 
-Obojí se používá stejně při živém hlídání (service.py) i v testu (evaluate.py),
-aby test měřil přesně to, co běží naživo.
+Both are used the same way in live monitoring (service.py) and in the test (evaluate.py),
+so the test measures exactly what runs live.
 """
 
 from __future__ import annotations
@@ -12,14 +12,14 @@ import numpy as np
 
 from .features import QUANTITIES
 
-ALARM_ON_SECONDS = 3  # hlášení začne po 3 sekundách po sobě nad hranicí
-ALARM_OFF_SECONDS = 10  # a skončí po 10 sekundách po sobě pod hranicí
+ALARM_ON_SECONDS = 3  # the alarm starts after 3 consecutive seconds above the limit
+ALARM_OFF_SECONDS = 10  # and ends after 10 consecutive seconds below the limit
 
 
 class AlarmState:
-    """Hlášení se zpožděním začátku i konce.
+    """Alarm with a delayed start and end.
 
-    update(nad_hranici) se volá jednou za sekundu a vrací, jestli hlášení právě platí.
+    update(above_limit) is called once per second and returns whether the alarm is on right now.
     """
 
     def __init__(self, on_seconds: int = ALARM_ON_SECONDS, off_seconds: int = ALARM_OFF_SECONDS):
@@ -29,8 +29,8 @@ class AlarmState:
 
     def reset(self) -> None:
         self.active = False
-        self.above_count = 0  # kolik sekund po sobě je skóre nad hranicí
-        self.below_count = 0  # kolik sekund po sobě je pod hranicí
+        self.above_count = 0  # how many seconds in a row the score is above the limit
+        self.below_count = 0  # how many seconds in a row it is below the limit
 
     def update(self, above: bool) -> bool:
         if above:
@@ -46,17 +46,17 @@ class AlarmState:
         return self.active
 
 
-# --- z-score s klouzavým oknem (pro srovnání se sítí) ---
+# --- z-score with a sliding window (for comparison with the detector) ---
 
-ZSCORE_WINDOW = 300  # posledních 5 minut
-ZSCORE_LIMIT = 4.0  # hlásí, když je hodnota dál než 4 směrodatné odchylky
-# spodní mez odchylky = šum snímače; u stojícího stroje je odchylka jinak nula
-# a první pohyb by dal nekonečné z-score
+ZSCORE_WINDOW = 300  # the last 5 minutes
+ZSCORE_LIMIT = 4.0  # reports when the value is more than 4 standard deviations away
+# lower bound of the deviation = sensor noise; for a stopped machine the deviation is otherwise zero
+# and the first movement would give an infinite z-score
 ZSCORE_MIN_STD = {"speed": 1.0, "pressure": 0.01, "current": 0.05, "temperature": 0.05, "rms": 0.02}
 
 
 class ZScoreDetector:
-    """Pro každou veličinu: z = (nová hodnota - průměr posledních 5 min) / směrodatná odchylka."""
+    """For each quantity: z = (new value - mean of the last 5 min) / standard deviation."""
 
     def __init__(self, window: int = ZSCORE_WINDOW, limit: float = ZSCORE_LIMIT):
         self.window = window
@@ -69,12 +69,12 @@ class ZScoreDetector:
         self.alarm.reset()
 
     def prime(self, values: dict[str, list[float]]) -> None:
-        """Naplní historii hodnotami z okna (po startu nebo po výpadku dat)."""
+        """Fills the history with values from the window (after a start or a data outage)."""
         for name in QUANTITIES:
             self.history[name].extend(values[name])
 
     def update(self, latest: dict[str, float]) -> dict:
-        """Přidá nejnovější hodnoty. Vrací z-score veličin, jestli je některá za mezí a stav hlášení."""
+        """Adds the newest values. Returns the z-scores, whether any is over the limit, and the alarm state."""
         z = {}
         for name in QUANTITIES:
             past = np.asarray(self.history[name], dtype=np.float64)

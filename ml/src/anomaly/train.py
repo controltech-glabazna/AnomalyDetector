@@ -1,14 +1,14 @@
-"""Učení sítě a určení hranic.
+"""Training the network and setting the limits.
 
-Postup:
-1. načíst zdravá data (CSV ze simulátoru),
-2. rozdělit na souvislé úseky: 3/4 na učení, 1/4 na hranice (data.choose_split),
-3. normalizaci spočítat jen z učební části,
-4. naučit síť (pevný seed -> stejný výsledek při opakování),
-5. na odložené části určit hranice (scoring.fit_thresholds),
-6. vrátit model, normalizaci a hranice (uložení řeší storage.save).
+Steps:
+1. load healthy data (a CSV from the simulator),
+2. split it into continuous blocks: 3/4 for training, 1/4 for the limits (data.choose_split),
+3. compute the normalisation from the training part only,
+4. train the network (fixed seed -> the same result when repeated),
+5. set the limits on the held-out part (scoring.fit_thresholds),
+6. return the model, normalisation and limits (saving is done by storage.save).
 
-Spuštění z příkazové řádky (pro zkoušení):
+Running from the command line (for experiments):
     uv run python -m anomaly.train --csv ../data/training/train_seed101_24h.csv
 """
 
@@ -30,13 +30,13 @@ from .features import QUANTITIES, Normalizer, make_windows, transform, volatilit
 from .model import Autoencoder
 from .scoring import analyze, fit_thresholds, model_sizes, network_errors, prepare, training_loss
 
-TRAIN_SEED = 42  # pevný seed učení (počáteční váhy, pořadí oken, zakrývání)
+TRAIN_SEED = 42  # fixed training seed (initial weights, order of windows, masking)
 EPOCHS = 40
 BATCH_SIZE = 256
 LEARNING_RATE = 1e-3
-THREADS = 4  # pevný počet vláken: výpočty pak dopadnou vždy stejně
+THREADS = 4  # fixed number of threads: the computations then always come out the same
 
-# progress(fáze, hotovo 0..1, zpráva) – posílá průběh službě a ta webu
+# progress(phase, done 0..1, message) – sends the progress to the service, which passes it to the web
 ProgressFn = Callable[[str, float, str], None]
 
 
@@ -45,7 +45,7 @@ def _no_progress(phase: str, fraction: float, message: str) -> None:
 
 
 def _subset(values: dict[str, np.ndarray], starts: np.ndarray) -> list[dict[str, np.ndarray]]:
-    """Souvislé kusy řad, ze kterých jsou vybraná okna (aby se okna nepočítala přes hranici částí)."""
+    """Continuous pieces of the series that hold the chosen windows (so that no window crosses the boundary between parts)."""
     pieces = []
     run_start = starts[0]
     previous = starts[0]
@@ -53,7 +53,7 @@ def _subset(values: dict[str, np.ndarray], starts: np.ndarray) -> list[dict[str,
         if s is not None and s == previous + 1:
             previous = s
             continue
-        end = previous + 60  # poslední okno začíná v previous a má 60 s
+        end = previous + 60  # the last window starts at previous and has 60 s
         pieces.append({name: values[name][run_start:end] for name in QUANTITIES})
         if s is not None:
             run_start = previous = s
@@ -63,16 +63,16 @@ def _subset(values: dict[str, np.ndarray], starts: np.ndarray) -> list[dict[str,
 def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS, seed: int = TRAIN_SEED,
                    progress: ProgressFn = _no_progress) -> storage.TrainedModel:
     started = time.time()
-    progress("data", 0.0, "Načítám data")
+    progress("data", 0.0, "Loading data")
     columns = data.load_csv(csv_path)
-    values = data.only_quantities(columns)  # jen 5 veličin
+    values = data.only_quantities(columns)  # only the 5 quantities
 
-    # 1) rozdělení na učení a hranice (vyhodí SplitError, když to nejde)
+    # 1) split into training and limits (raises SplitError when it is not possible)
     split = data.choose_split(values["speed"], values["temperature"])
     train_starts = data.window_starts(split.train_blocks)
     val_starts = data.window_starts(split.validation_blocks)
 
-    # 2) normalizace jen z učební části
+    # 2) normalisation from the training part only
     windows = make_windows(transform(values))
     vols = volatility(windows)
     normalizer = Normalizer.fit(windows[train_starts], vols[train_starts])
@@ -87,10 +87,10 @@ def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS
     train_p, val_p = prepared_for(train_starts), prepared_for(val_starts)
     train_x = torch.from_numpy(train_p.net_input)
 
-    # 3) učení
+    # 3) training
     torch.manual_seed(seed)
     torch.set_num_threads(THREADS)
-    generator = torch.Generator().manual_seed(seed)  # pořadí oken a zakrývání
+    generator = torch.Generator().manual_seed(seed)  # order of windows and masking
     model = Autoencoder(*model_sizes(config))
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     losses = []
@@ -102,18 +102,18 @@ def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS
             batch = train_x[order[start : start + BATCH_SIZE]]
             loss = training_loss(model, config, batch, generator)
             optimizer.zero_grad()
-            loss.backward()  # spočítá, kterým směrem posunout váhy
-            optimizer.step()  # posune váhy
+            loss.backward()  # computes in which direction to move the weights
+            optimizer.step()  # moves the weights
             total += loss.item() * len(batch)
         losses.append(total / len(train_x))
-        progress("training", (epoch + 1) / epochs, f"Učení: průchod {epoch + 1} z {epochs}")
+        progress("training", (epoch + 1) / epochs, f"Training: pass {epoch + 1} of {epochs}")
 
-    # 4) hranice z odložené části
-    progress("threshold", 1.0, "Určuji hranice")
+    # 4) limits from the held-out part
+    progress("threshold", 1.0, "Setting the limits")
     E, Evol, _ = network_errors(model, config, val_p.net_input)
     thresholds = fit_thresholds(config, val_p, E, Evol)
 
-    # kontrola: skóre na odložené části (hranice = 1)
+    # check: score on the held-out part (limit = 1)
     val_scores = np.concatenate([
         analyze(model, normalizer, config, thresholds, piece).score for piece in _subset(values, val_starts)
     ])
@@ -142,19 +142,19 @@ def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Naučí detektor z CSV a uloží ho do data/model/")
+    parser = argparse.ArgumentParser(description="Trains the detector from a CSV and saves it to data/model/")
     parser.add_argument("--csv", required=True)
     parser.add_argument("--epochs", type=int, default=EPOCHS)
-    parser.add_argument("--config", default="DEFAULT_CONFIG", help="nastavení z config.py, např. FIRST_VERSION")
-    parser.add_argument("--model", default=storage.MODEL_DIR_NAME, help="kam uložit (složka v data/)")
+    parser.add_argument("--config", default="DEFAULT_CONFIG", help="configuration from config.py, e.g. FIRST_VERSION")
+    parser.add_argument("--model", default=storage.MODEL_DIR_NAME, help="where to save it (a folder in data/)")
     args = parser.parse_args()
     config = getattr(config_module, args.config)
     trained = train_from_csv(args.csv, config=config, epochs=args.epochs, progress=lambda p, f, m: print(m) if p != "training" else None)
     folder = storage.save(trained, folder=storage.DATA_DIR / args.model)
     m = trained.meta
-    print(f"Hotovo za {m['seconds']} s ({trained.config['name']}), uloženo do {folder}")
-    print(f"Úseky pro hranice: {m['validation_blocks']}, oken učení {m['train_windows']}, hranice {m['validation_windows']}")
-    print(f"Skóre na odložené části (hranice 1): medián {m['validation_score_median']:.3f}, max {m['validation_score_max']:.3f}")
+    print(f"Done in {m['seconds']} s ({trained.config['name']}), saved to {folder}")
+    print(f"Blocks for the limits: {m['validation_blocks']}, training windows {m['train_windows']}, limit windows {m['validation_windows']}")
+    print(f"Score on the held-out part (limit 1): median {m['validation_score_median']:.3f}, max {m['validation_score_max']:.3f}")
 
 
 if __name__ == "__main__":

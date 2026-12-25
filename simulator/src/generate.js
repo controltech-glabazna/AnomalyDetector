@@ -1,5 +1,5 @@
-// Příkaz: npm run generate -- [--hours 8] [--seed 1] [--faults] [--fault-severity 100] [--out cesta.csv]
-// Spočítá zadanou dobu provozu bez OPC UA a uloží ji do CSV (výchozí složka data/ v kořeni projektu).
+// Command: npm run generate -- [--hours 8] [--seed 1] [--faults] [--fault-severity 100] [--out path.csv]
+// Computes the given operating time without OPC UA and saves it to a CSV (default folder: data/ in the project root).
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -23,11 +23,11 @@ const hours = Number(values.hours);
 const seed = Number(values.seed);
 const faultSeverity = values['fault-severity'] === undefined ? null : Number(values['fault-severity']);
 if (faultSeverity !== null && (!values.faults || !(faultSeverity >= 0 && faultSeverity <= 100))) {
-  console.error('Chyba: --fault-severity musí být 0 až 100 a jde jen s --faults.');
+  console.error('Error: --fault-severity must be 0 to 100 and works only with --faults.');
   process.exit(1);
 }
 if (!(hours > 0) || !Number.isInteger(seed)) {
-  console.error('Chyba: --hours musí být kladné číslo a --seed celé číslo.');
+  console.error('Error: --hours must be a positive number and --seed an integer.');
   process.exit(1);
 }
 
@@ -40,5 +40,5 @@ const csv = generateCsv({ seconds, seed, faults: values.faults, faultSeverity })
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, csv);
 
-console.log(`Uloženo ${seconds} řádků (${hours} h, seed ${seed}${values.faults ? ', s poruchami' : ''}${faultSeverity !== null ? `, síla ${faultSeverity} %` : ''}) do ${outPath}`);
-console.log(`Trvalo ${((Date.now() - started) / 1000).toFixed(1)} s`);
+console.log(`Saved ${seconds} rows (${hours} h, seed ${seed}${values.faults ? ', with faults' : ''}${faultSeverity !== null ? `, severity ${faultSeverity} %` : ''}) to ${outPath}`);
+console.log(`Took ${((Date.now() - started) / 1000).toFixed(1)} s`);

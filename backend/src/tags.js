@@ -1,6 +1,6 @@
-// Tagy simulátoru, které backend odebírá, a povely, které přijímá z webu.
+// Simulator tags the backend subscribes to, and the commands it accepts from the web.
 
-/** Měřené hodnoty: mění se v každém kroku simulátoru a mají společný čas zdroje. */
+/** Measured values: they change in every simulator step and share a source time. */
 export const MEASURED_TAGS = [
   { key: 'speed', nodeId: 'ns=1;s=Pump.Speed' },
   { key: 'pressure', nodeId: 'ns=1;s=Pump.Pressure' },
@@ -12,8 +12,8 @@ export const MEASURED_TAGS = [
 ];
 
 /**
- * Stav ovládání (zapisovatelné tagy). Do záznamu se přidá poslední známá hodnota.
- * kind: boolean | int | number, min/max: povolený rozsah.
+ * State of the controls (writable tags). The last known value is added to the record.
+ * kind: boolean | int | number, min/max: allowed range.
  */
 export const STATE_TAGS = [
   { key: 'running', nodeId: 'ns=1;s=Pump.Running', kind: 'boolean' },

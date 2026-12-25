@@ -1,4 +1,4 @@
-// Historie záznamů v paměti: drží posledních 30 minut podle času záznamu.
+// History of records in memory: keeps the last 30 minutes by record time.
 
 export class History {
   constructor(windowMs = 30 * 60 * 1000) {

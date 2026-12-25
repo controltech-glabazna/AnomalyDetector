@@ -1,9 +1,9 @@
 <script setup>
-// Graf skóre anomálie za 30 minut.
-// - logaritmická osa: normální provoz (~0,3) i porucha (5 až 30) jsou vidět zároveň, hranice 1 je uprostřed
-// - výchozí rozsah 0,1 až 10, rozšíří se nahoru, jen když ho skóre překročí
-// - hranice 1 = přerušovaná čára, úseky s hlášením sítě = podbarvené pozadí přes celou výšku
-// - když detektor sbírá data (výpadek), je v grafu mezera
+// Anomaly score chart for 30 minutes.
+// - logarithmic axis: normal operation (~0.3) and a fault (5 to 30) are visible at once, the limit 1 is in the middle
+// - default range 0.1 to 10, expands upwards only when the score exceeds it
+// - limit 1 = dashed line, periods with a detector alarm = shaded background over the full height
+// - while the detector is collecting data (outage), there is a gap in the chart
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import uPlot from 'uplot';
 import { useMachine } from '../composables/useMachine.js';
@@ -11,11 +11,11 @@ import { buildTimeData, cssVar, formatNumber, formatTime } from '../charts/helpe
 
 const props = defineProps({
   height: { type: Number, default: 155 },
-  axisSize: { type: Number, default: 80 }, // šířka osy Y (stejná jako popisky časové osy pod grafem)
+  axisSize: { type: Number, default: 80 }, // width of the Y axis (the same as the labels of the timeline below the chart)
 });
 
 const WINDOW_S = 30 * 60;
-const MIN_SCORE = 0.1; // nejnižší zobrazené skóre (log osa nezobrazí nulu)
+const MIN_SCORE = 0.1; // lowest displayed score (a log axis cannot show zero)
 const { state, detectionHistory, detectionRevision } = useMachine();
 const container = ref(null);
 const readout = ref('');
@@ -24,7 +24,7 @@ let resizeObserver = null;
 
 const nowSeconds = () => state.now / 1000;
 
-/** Úseky, kdy platilo hlášení sítě: [[od, do], ...] v sekundách. */
+/** Periods with a detector alarm: [[from, to], ...] in seconds. */
 function alarmIntervals() {
   const out = [];
   let start = null;
@@ -48,19 +48,19 @@ function data() {
   return buildTimeData(clamped, ['score']);
 }
 
-/** Kreslení hranice a podbarvení přímo do plátna grafu (uPlot hook). */
+/** Draws the limit and the shading directly onto the chart canvas (uPlot hook). */
 function drawOverlay(u) {
   const ctx = u.ctx;
   const { left, top, width, height } = u.bbox;
   ctx.save();
-  // podbarvení úseků s hlášením
+  // shading of periods with an alarm
   ctx.fillStyle = cssVar('--chart-alarm-band');
   for (const [from, to] of alarmIntervals()) {
     const x0 = Math.max(left, u.valToPos(from, 'x', true));
     const x1 = Math.min(left + width, u.valToPos(to + 1, 'x', true));
     if (x1 > x0) ctx.fillRect(x0, top, x1 - x0, height);
   }
-  // hranice 1
+  // limit 1
   const y = u.valToPos(1, 'y', true);
   ctx.strokeStyle = cssVar('--chart-threshold');
   ctx.lineWidth = 2 * devicePixelRatio;
@@ -89,7 +89,7 @@ onMounted(() => {
       scales: {
         x: { time: true, range: () => [nowSeconds() - WINDOW_S, nowSeconds()] },
         y: {
-          distr: 3, // logaritmická osa
+          distr: 3, // logarithmic axis
           log: 10,
           range: (u, min, max) => [MIN_SCORE, Math.max(10, 10 ** Math.ceil(Math.log10(Math.max(max ?? 1, 1))))],
         },
@@ -99,12 +99,12 @@ onMounted(() => {
           ...axisStyle,
           space: 70,
           size: 28,
-          values: (u, ticks) => ticks.map((t) => new Date(t * 1000).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })),
+          values: (u, ticks) => ticks.map((t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
         },
         {
           ...axisStyle,
           size: props.axisSize,
-          // jen přehledné hodnoty 0,1 0,2 0,5 1 2 5 10 20 50 ...
+          // only clear values 0.1 0.2 0.5 1 2 5 10 20 50 ...
           splits: (u, axisIdx, min, max) => {
             const out = [];
             for (let p = Math.floor(Math.log10(min)); p <= Math.ceil(Math.log10(max)); p++) {
@@ -118,7 +118,7 @@ onMounted(() => {
           values: (u, ticks) => ticks.map((v) => formatNumber(v, v < 1 ? 1 : 0)),
         },
       ],
-      series: [{}, { label: 'Skóre', stroke: cssVar('--chart-score'), width: 2, spanGaps: false, points: { show: false } }],
+      series: [{}, { label: 'Score', stroke: cssVar('--chart-score'), width: 2, spanGaps: false, points: { show: false } }],
       hooks: {
         draw: [drawOverlay],
         setCursor: [
@@ -126,7 +126,7 @@ onMounted(() => {
             const idx = u.cursor.idx;
             const t = idx == null ? null : u.data[0][idx];
             const v = idx == null ? null : u.data[1][idx];
-            readout.value = t == null || v == null ? '' : `${formatTime(t * 1000)}  skóre ${formatNumber(v, 2)}`;
+            readout.value = t == null || v == null ? '' : `${formatTime(t * 1000)}  score ${formatNumber(v, 2)}`;
           },
         ],
       },
@@ -149,9 +149,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="head">
     <span class="keys">
-      <span class="key"><span class="swatch line"></span>skóre</span>
-      <span class="key"><span class="swatch dash"></span>hranice 1</span>
-      <span class="key"><span class="swatch band"></span>hlášení anomálie</span>
+      <span class="key"><span class="swatch line"></span>score</span>
+      <span class="key"><span class="swatch dash"></span>limit 1</span>
+      <span class="key"><span class="swatch band"></span>anomaly alarm</span>
     </span>
     <span class="readout">{{ readout }}</span>
   </div>

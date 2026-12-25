@@ -1,7 +1,7 @@
 [project]
 name = "anomaly-ml"
 version = "1.0.0"
-description = "Neuronová síť (autoencoder) pro hledání anomálií čerpadla"
+description = "Detection service: a neural network (autoencoder) that finds pump anomalies"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi",
@@ -21,7 +21,7 @@ requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv]
-# jen verze balíčků starší než dva týdny
+# only package versions older than two weeks
 exclude-newer = "2026-12-10T00:00:00Z"
 
 [tool.pytest.ini_options]

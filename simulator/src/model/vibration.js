@@ -1,26 +1,26 @@
-// Kmitání: 1 sekunda signálu, 2048 vzorků (mm/s).
-// Zdravý stroj: otáčková frekvence, její dvojnásobek, průchod lopatek a šum.
-// Ložisko přidá krátké rázy, ucpané sání přidá šum.
+// Vibration: 1 second of signal, 2048 samples (mm/s).
+// Healthy machine: rotational frequency, twice that frequency, blade pass and noise.
+// Bearing wear adds short impacts, a clogged intake adds noise.
 
 import { NOMINAL_SPEED } from './constants.js';
 
-export const SAMPLE_RATE = 2048; // vzorků za sekundu
-export const WAVEFORM_LENGTH = 2048; // 1 sekunda
+export const SAMPLE_RATE = 2048; // samples per second
+export const WAVEFORM_LENGTH = 2048; // 1 second
 
-const BLADES = 6; // počet lopatek oběžného kola
-const BEARING_DEFECT_RATIO = 3.57; // frekvence rázů poškozeného ložiska = 3,57 × otáčková frekvence
-const RESONANCE_HZ = 620; // vlastní frekvence konstrukce, na které ráz „zazvoní“
-const IMPACT_DECAY_S = 0.004; // jak rychle zvonění po rázu odezní
+const BLADES = 6; // number of impeller blades
+const BEARING_DEFECT_RATIO = 3.57; // impact frequency of a damaged bearing = 3.57 × rotational frequency
+const RESONANCE_HZ = 620; // natural frequency of the structure, which an impact makes ring
+const IMPACT_DECAY_S = 0.004; // how fast the ringing fades after an impact
 
-// amplitudy (špičkové hodnoty) při jmenovitých otáčkách, mm/s
-// RMS = sqrt((1,7² + 0,8² + 0,6²) / 2 + 0,5²) ≈ 1,48 mm/s
+// amplitudes (peak values) at nominal speed, mm/s
+// RMS = sqrt((1.7² + 0.8² + 0.6²) / 2 + 0.5²) ≈ 1.48 mm/s
 const AMP_1X = 1.7;
 const AMP_2X = 0.8;
 const AMP_BLADE = 0.6;
-const NOISE = 0.5; // směrodatná odchylka šumu
-const NOISE_FLOOR = 0.02; // šum senzoru i u stojícího stroje
-const CLOG_NOISE = 1.2; // šum navíc při plně ucpaném sání
-const IMPACT_AMP = 8; // síla rázu při plně opotřebeném ložisku
+const NOISE = 0.5; // standard deviation of the noise
+const NOISE_FLOOR = 0.02; // sensor noise, present even when the machine is stopped
+const CLOG_NOISE = 1.2; // extra noise with a fully clogged intake
+const IMPACT_AMP = 8; // impact strength with a fully worn bearing
 
 const TWO_PI = 2 * Math.PI;
 
@@ -28,25 +28,25 @@ export class VibrationGenerator {
   /** @param {ReturnType<import('./random.js').createRandom>} rng */
   constructor(rng) {
     this.rng = rng;
-    // fáze se mezi sekundami zachovává, signál navazuje
+    // the phase carries over between seconds, so the signal is continuous
     this.phase1x = rng.uniform(0, TWO_PI);
     this.phase2x = rng.uniform(0, TWO_PI);
     this.phaseBlade = rng.uniform(0, TWO_PI);
-    this.samplesToImpact = 0; // kolik vzorků zbývá do dalšího rázu ložiska
-    this.impactAge = Infinity; // kolik vzorků uplynulo od posledního rázu
+    this.samplesToImpact = 0; // samples left until the next bearing impact
+    this.impactAge = Infinity; // samples since the last impact
     this.impactAmp = 0;
   }
 
   /**
-   * Vygeneruje jednu sekundu kmitání.
-   * @param {{speed: number, bearing: number, clog: number}} input otáčky a síla poruch 0 až 1
+   * Generates one second of vibration.
+   * @param {{speed: number, bearing: number, clog: number}} input speed and fault strengths, 0 to 1
    * @returns {Float32Array}
    */
   generate({ speed, bearing, clog }) {
     const rng = this.rng;
     const out = new Float32Array(WAVEFORM_LENGTH);
-    const f1 = Math.max(0, speed) / 60; // otáčková frekvence v Hz
-    // síla kmitání roste s otáčkami
+    const f1 = Math.max(0, speed) / 60; // rotational frequency in Hz
+    // vibration strength grows with speed
     const scale = Math.pow(Math.max(0, speed) / NOMINAL_SPEED, 1.5);
     const noiseSigma = Math.sqrt(NOISE_FLOOR ** 2 + (NOISE * scale) ** 2 + (CLOG_NOISE * clog * scale) ** 2);
 
@@ -65,7 +65,7 @@ export class VibrationGenerator {
         scale * (AMP_1X * Math.sin(this.phase1x) + AMP_2X * Math.sin(this.phase2x) + AMP_BLADE * Math.sin(this.phaseBlade)) +
         noiseSigma * rng.normal();
 
-      // rázy opotřebeného ložiska: krátké zazvonění konstrukce
+      // impacts of a worn bearing: a short ringing of the structure
       if (bearing > 0 && impactInterval !== Infinity) {
         this.samplesToImpact--;
         if (this.samplesToImpact <= 0) {

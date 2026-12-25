@@ -1,16 +1,16 @@
-"""Služba neuronové sítě (FastAPI), poslouchá jen na 127.0.0.1:8100.
+"""Detection service (FastAPI), listens only on 127.0.0.1:8100.
 
-Endpointy:
-- GET  /status  stav služby (untrained, training, ready, error), průběh učení, chyba
-- POST /train   spustí učení z CSV v data/ (běží na pozadí, průběh je v /status)
-- POST /score   jedno okno 60 s pěti veličin -> skóre, hranice, hlášení, odhad hodnot, podíly
-               (skóre = největší poměr odchylky k její hranici, hranice je tedy vždy 1)
-- POST /reset   vynuluje hlášení a z-score (backend ho volá po výpadku dat)
+Endpoints:
+- GET  /status  state of the service (untrained, training, ready, error), training progress, error
+- POST /train   starts training from a CSV in data/ (runs in the background, progress is in /status)
+- POST /score   one 60 s window of five quantities -> score, limit, alarm, estimated values, shares
+               (score = the largest ratio of a deviation to its limit, so the limit is always 1)
+- POST /reset   resets the alarm and z-score (the backend calls it after a data outage)
 
-/score přijme JEN pět veličin. Jakékoli jiné pole (třeba faultActive ze složky
-Simulation) odmítne chybou 422, takže se k síti nemůže dostat.
+/score accepts ONLY the five quantities. Any other field (such as faultActive from the
+Simulation folder) is rejected with error 422, so it cannot reach the detector.
 
-Spuštění:  uv run python -m anomaly.service   (proměnné prostředí PORT, DATA_DIR)
+Run:  uv run python -m anomaly.service   (environment variables PORT, DATA_DIR)
 """
 
 from __future__ import annotations
@@ -33,14 +33,14 @@ from .features import QUANTITIES, WINDOW
 from .scoring import analyze
 from .train import train_from_csv
 
-HOST = "127.0.0.1"  # jen tento počítač, ne celá síť
+HOST = "127.0.0.1"  # this computer only, not the whole network
 DEFAULT_PORT = 8100
 
 Window60 = Annotated[list[float], Field(min_length=WINDOW, max_length=WINDOW)]
 
 
 class ScoreRequest(BaseModel):
-    """Okno posledních 60 s. Jen tyto pět veličin, nic jiného (extra = forbid)."""
+    """Window of the last 60 s. Only these five quantities, nothing else (extra = forbid)."""
 
     model_config = ConfigDict(extra="forbid")
     speed: Window60
@@ -52,16 +52,16 @@ class ScoreRequest(BaseModel):
 
 class TrainRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    csv: str  # cesta k CSV uvnitř složky data/, např. "training/train_seed101.csv"
+    csv: str  # path to a CSV inside the data/ folder, e.g. "training/train_seed101.csv"
 
 
 class Service:
-    """Stav služby. Učení běží ve vlastním vlákně, aby služba mezitím odpovídala na /status."""
+    """State of the service. Training runs in its own thread, so that the service keeps answering /status."""
 
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
         self.lock = threading.Lock()
-        self.trained = storage.load(data_dir)  # po restartu se uložený model načte
+        self.trained = storage.load(data_dir)  # after a restart the saved model is loaded
         self.state = "ready" if self.trained else "untrained"
         self.progress = {"phase": None, "fraction": 0.0, "message": ""}
         self.error = None
@@ -82,18 +82,18 @@ class Service:
         self.zscore.reset()
         self.zscore_primed = False
 
-    # --- učení ---
+    # --- training ---
     def start_training(self, csv_relative: str) -> None:
         path = (self.data_dir / csv_relative).resolve()
-        # jen soubory uvnitř data/, žádné cesty mimo
+        # only files inside data/, no paths outside
         if self.data_dir not in path.parents or not path.is_file():
-            raise HTTPException(400, f"Soubor {csv_relative} v data/ neexistuje")
+            raise HTTPException(400, f"File {csv_relative} does not exist in data/")
         with self.lock:
             if self.state == "training":
-                raise HTTPException(409, "Učení už běží")
+                raise HTTPException(409, "Training is already running")
             self.state = "training"
             self.error = None
-            self.progress = {"phase": "data", "fraction": 0.0, "message": "Začínám"}
+            self.progress = {"phase": "data", "fraction": 0.0, "message": "Starting"}
         threading.Thread(target=self._train, args=(path,), daemon=True).start()
 
     def _train(self, path: Path) -> None:
@@ -102,35 +102,35 @@ class Service:
 
         try:
             trained = train_from_csv(path, progress=progress)
-            progress("saving", 1.0, "Ukládám model")
+            progress("saving", 1.0, "Saving the model")
             storage.save(trained, self.data_dir)
             with self.lock:
                 self.trained = trained
                 self.reset_monitoring()
                 self.state = "ready"
-                self.progress = {"phase": "done", "fraction": 1.0, "message": "Hotovo"}
-        except Exception as error:  # chyba se ukáže na webu
+                self.progress = {"phase": "done", "fraction": 1.0, "message": "Done"}
+        except Exception as error:  # the error is shown on the web
             traceback.print_exc()
             with self.lock:
                 self.error = str(error)
                 self.state = "error" if self.trained is None else "ready"
                 self.progress = {"phase": "error", "fraction": 0.0, "message": str(error)}
 
-    # --- hlídání ---
+    # --- monitoring ---
     def score(self, request: ScoreRequest) -> dict:
         trained = self.trained
         if self.state == "training":
-            raise HTTPException(409, "Probíhá učení")
+            raise HTTPException(409, "Training is in progress")
         if trained is None:
-            raise HTTPException(409, "Model není naučený")
+            raise HTTPException(409, "The model is not trained")
         values = {name: np.asarray(getattr(request, name), dtype=np.float64) for name in QUANTITIES}
 
-        # jedno okno -> skóre, poměry veličin k hranicím, podíly a odhad hodnot
+        # one window -> score, ratios of quantities to their limits, shares and estimated values
         result = analyze(trained.model, trained.normalizer, trained.config, trained.thresholds, values, with_expected=True)
         score = float(result.score[0])
         above = score > trained.threshold
         alarm = self.alarm.update(above)
-        expected = result.expected[0]  # (60, 5) v jednotkách
+        expected = result.expected[0]  # (60, 5) in units
         contributions = result.contributions[0]
 
         if not self.zscore_primed:
@@ -147,7 +147,7 @@ class Service:
             "expectedWindow": {name: expected[:, i].round(4).tolist() for i, name in enumerate(QUANTITIES)},
             "contributions": {name: float(contributions[i]) for i, name in enumerate(QUANTITIES)},
             "ratios": {name: float(result.ratios[0, i]) for i, name in enumerate(QUANTITIES)},
-            # podrobnosti pro popis odchylky na webu (čeho se týká, ne co je za poruchu)
+            # details for describing the deviation on the web (what it concerns, not which fault it is)
             "details": {
                 name: {
                     "valueRatio": float(result.value_ratios[0, i]),
@@ -163,9 +163,9 @@ class Service:
 
 
 def create_app(data_dir: Path = storage.DATA_DIR) -> FastAPI:
-    torch.set_num_threads(2)  # hlídání je malé, víc vláken nepotřebuje
+    torch.set_num_threads(2)  # monitoring is small, it needs no more threads
     service = Service(data_dir)
-    app = FastAPI(title="Detektor anomálií čerpadla")
+    app = FastAPI(title="Pump anomaly detector")
 
     @app.get("/status")
     def get_status():
@@ -191,7 +191,7 @@ def create_app(data_dir: Path = storage.DATA_DIR) -> FastAPI:
 
 def main() -> None:
     port = int(os.environ.get("PORT", DEFAULT_PORT))
-    print(f"Služba neuronové sítě: http://{HOST}:{port}, data {storage.DATA_DIR}")
+    print(f"Detection service: http://{HOST}:{port}, data {storage.DATA_DIR}")
     uvicorn.run(create_app(), host=HOST, port=port, log_level="warning")
 
 

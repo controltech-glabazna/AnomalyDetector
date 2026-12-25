@@ -1,5 +1,5 @@
 <script setup>
-// Ovládání stroje: zapnout / vypnout, žádané otáčky, program provozu.
+// Machine controls: turn on / off, speed setpoint, operating program.
 import { computed, ref, watch } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 
@@ -8,7 +8,7 @@ const record = computed(() => state.lastRecord);
 const running = computed(() => record.value?.running === true);
 const programActive = computed(() => record.value?.programActive === true);
 
-// rozepsaná hodnota žádaných otáček; dokud ji uživatel nemění, sleduje stroj
+// speed setpoint being edited; until the user changes it, it follows the machine
 const draft = ref(1500);
 const editing = ref(false);
 watch(
@@ -35,21 +35,21 @@ async function applySetpoint() {
 
 <template>
   <section class="panel">
-    <h2>Ovládání</h2>
+    <h2>Controls</h2>
 
     <div class="row big">
-      <span class="state" :class="{ on: running }">{{ running ? 'Běží' : 'Stojí' }}</span>
+      <span class="state" :class="{ on: running }">{{ running ? 'Running' : 'Stopped' }}</span>
       <button
         :class="running ? 'danger' : 'primary'"
         :disabled="!canControl"
         @click="send('running', !running)"
       >
-        {{ running ? 'Vypnout' : 'Zapnout' }}
+        {{ running ? 'Turn off' : 'Turn on' }}
       </button>
     </div>
 
     <label class="field">
-      <span>Žádané otáčky <span class="muted">(0 až 1800 ot/min)</span></span>
+      <span>Speed setpoint <span class="muted">(0 to 1,800 rpm)</span></span>
       <input
         v-model.number="draft"
         type="range"
@@ -70,8 +70,8 @@ async function applySetpoint() {
           @input="editing = true"
           @keyup.enter="applySetpoint"
         />
-        <span class="muted">ot/min</span>
-        <button :disabled="!canControl" @click="applySetpoint">Nastavit</button>
+        <span class="muted">rpm</span>
+        <button :disabled="!canControl" @click="applySetpoint">Set</button>
       </span>
     </label>
 
@@ -82,9 +82,9 @@ async function applySetpoint() {
         :disabled="!canControl"
         @change="send('programActive', $event.target.checked)"
       />
-      <span>Program provozu</span>
+      <span>Operating program</span>
     </label>
-    <p class="hint muted">Ruční změna otáček nebo vypnutí program ukončí.</p>
+    <p class="hint muted">Changing the speed manually or turning the pump off ends the program.</p>
 
     <p v-if="error" class="error">{{ error }}</p>
   </section>

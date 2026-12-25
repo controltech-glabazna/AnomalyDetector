@@ -1,21 +1,21 @@
-// Spojení s backendem přes WebSocket. Jedno spojení pro celou stránku,
-// po výpadku se samo znovu připojí. Vystavuje reaktivní stav pro komponenty.
+// Connection to the backend over WebSocket. One connection for the whole page,
+// reconnects by itself after an outage. Exposes reactive state for the components.
 
 import { reactive, computed, ref } from 'vue';
 
 const HISTORY_MS = 30 * 60 * 1000;
 const RECONNECT_MS = 2000;
-const CLIENT_STALE_MS = 4000; // když 4 s nepřijde záznam, data nejsou aktuální ani podle prohlížeče
+const CLIENT_STALE_MS = 4000; // when no record arrives for 4 s, data is out of date by the browser as well
 
-// historie je obyčejné array (1800 záznamů by bylo zbytečné dělat reaktivní);
-// grafy sledují `revision`, které se zvýší při každé změně
+// history is a plain array (making 1800 records reactive would be a waste);
+// the charts watch `revision`, which goes up with every change
 const history = [];
 const revision = ref(0);
-// výsledky detektoru za 30 min (skóre, hlášení sítě a z-score, odhad veličin); stejně jako historie
+// detection results for 30 min (score, alarms of the detector and z-score, estimates); same as the history
 const detectionHistory = [];
 const detectionRevision = ref(0);
 
-// „Ukázat skutečnou poruchu“: zvlášť pro každé okno prohlížeče, pamatuje si ho prohlížeč
+// "Show actual fault": separate for each browser window, remembered by the browser
 function loadShowTruth() {
   try {
     return localStorage.getItem('showTruth') !== 'false';
@@ -29,19 +29,19 @@ function setShowTruth(value) {
   try {
     localStorage.setItem('showTruth', String(value));
   } catch {
-    // bez úložiště prohlížeče se volba jen nezapamatuje
+    // without browser storage the choice is just not remembered
   }
 }
 
 const state = reactive({
   wsConnected: false,
-  status: null, // stav z backendu: { opcua, dataStale, lastRecordTime, detector }
+  status: null, // state from the backend: { opcua, dataStale, lastRecordTime, detector }
   lastRecord: null,
   waveform: null, // { t, samples }
-  detection: null, // poslední výsledek sítě (skóre, hranice, podíly, z-score)
-  anomalyLog: null, // seznam anomálií, skutečné poruchy a srovnání se z-score
-  lastRecordAt: 0, // kdy záznam přišel (hodiny prohlížeče)
-  now: Date.now(), // tiká každou sekundu (časové okno grafů, „před X s“)
+  detection: null, // last detection result (score, limit, shares, z-score)
+  anomalyLog: null, // list of anomalies, actual faults and the comparison with z-score
+  lastRecordAt: 0, // when the record arrived (browser clock)
+  now: Date.now(), // ticks every second (time window of the charts, "X s ago")
 });
 
 let ws = null;
@@ -58,7 +58,7 @@ function connect() {
   };
   ws.onclose = () => {
     state.wsConnected = false;
-    for (const resolve of pendingCommands.values()) resolve({ ok: false, error: 'Spojení se serverem se přerušilo' });
+    for (const resolve of pendingCommands.values()) resolve({ ok: false, error: 'The connection to the server was lost' });
     pendingCommands.clear();
     setTimeout(connect, RECONNECT_MS);
   };
@@ -67,7 +67,7 @@ function connect() {
 
 function pushRecord(record) {
   const last = history[history.length - 1];
-  if (last && record.t <= last.t) return; // pojistka proti zdvojení
+  if (last && record.t <= last.t) return; // safeguard against duplicates
   history.push(record);
   const oldest = record.t - HISTORY_MS;
   let drop = 0;
@@ -98,7 +98,7 @@ function handleMessage(message) {
       for (const entry of message.detectionHistory ?? []) pushDetection(entry);
       detectionRevision.value++;
       state.lastRecord = history[history.length - 1] ?? null;
-      // snapshot je historie, ne nové měření; aktuálnost určí až příští záznam
+      // the snapshot is history, not a new measurement; the next record decides whether data is current
       state.lastRecordAt = message.status.dataStale ? 0 : Date.now();
       revision.value++;
       break;
@@ -121,7 +121,7 @@ function handleMessage(message) {
       state.anomalyLog = message.anomalyLog;
       break;
     case 'demoReset':
-      // nová ukázka: prázdný seznam, srovnání i grafy detektoru
+      // new demo: empty list, comparison and detector charts
       state.anomalyLog = message.anomalyLog;
       state.detection = null;
       detectionHistory.length = 0;
@@ -141,52 +141,52 @@ function handleMessage(message) {
 }
 
 /**
- * Pošle povel (zápis tagu) a počká na odpověď backendu.
+ * Sends a command (tag write) and waits for the backend reply.
  * @returns {Promise<{ok: boolean, error?: string}>}
  */
 function sendCommand(tag, value) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'Bez spojení se serverem' });
+  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'No connection to the server' });
   const id = ++nextCommandId;
   return new Promise((resolve) => {
     pendingCommands.set(id, resolve);
     ws.send(JSON.stringify({ type: 'command', id, tag, value }));
     setTimeout(() => {
-      if (pendingCommands.delete(id)) resolve({ ok: false, error: 'Server neodpověděl' });
+      if (pendingCommands.delete(id)) resolve({ ok: false, error: 'The server did not respond' });
     }, 5000);
   });
 }
 
-/** Spustí učení („Naučit“). Průběh pak chodí ve stavu detektoru. */
+/** Starts the training ("Learn"). Progress then arrives in the detector state. */
 function startTraining() {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'Bez spojení se serverem' });
+  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'No connection to the server' });
   return new Promise((resolve) => {
     trainResolve = resolve;
     ws.send(JSON.stringify({ type: 'train' }));
     setTimeout(() => {
       if (trainResolve === resolve) {
         trainResolve = null;
-        resolve({ ok: false, error: 'Server neodpověděl' });
+        resolve({ ok: false, error: 'The server did not respond' });
       }
     }, 5000);
   });
 }
 
-/** „Nová ukázka“: backend vyčistí seznam anomálií a grafy detektoru (starý soubor přejmenuje). */
+/** "New demo": the backend clears the anomaly list and the detector charts (and renames the old file). */
 function startNewDemo() {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'newDemo' }));
 }
 
-// --- odvozené stavy ---
+// --- derived states ---
 
-/** Proč data nejsou aktuální (null = jsou živá). */
+/** Why data is out of date (null = it is live). */
 const staleReason = computed(() => {
-  if (!state.wsConnected) return 'Bez spojení se serverem';
-  if (!state.status || state.status.opcua !== 'connected') return 'Simulátor není připojený';
-  if (state.status.dataStale || state.now - state.lastRecordAt > CLIENT_STALE_MS) return 'Simulátor neposílá data';
+  if (!state.wsConnected) return 'No connection to the server';
+  if (!state.status || state.status.opcua !== 'connected') return 'The simulator is not connected';
+  if (state.status.dataStale || state.now - state.lastRecordAt > CLIENT_STALE_MS) return 'The simulator is not sending data';
   return null;
 });
 const isLive = computed(() => staleReason.value === null);
-/** Povely jdou poslat, jen když je backend spojený se simulátorem. */
+/** Commands can be sent only when the backend is connected to the simulator. */
 const canControl = computed(() => state.wsConnected && state.status?.opcua === 'connected');
 
 export function useMachine() {

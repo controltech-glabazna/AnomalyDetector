@@ -1,6 +1,6 @@
 <script setup>
-// Graf kmitání: poslední 1 sekunda, 2048 vzorků.
-// Osa má pevný rozsah ±6 mm/s (zdravý stroj do 1800 ot/min), rozšíří se jen při překročení.
+// Vibration chart: the last 1 second, 2048 samples.
+// The axis has a fixed range of ±6 mm/s (healthy machine up to 1800 rpm) and expands only when exceeded.
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import uPlot from 'uplot';
 import { useMachine } from '../composables/useMachine.js';
@@ -13,7 +13,7 @@ const props = defineProps({
 const SAMPLE_RATE = 2048;
 const { state } = useMachine();
 const container = ref(null);
-const readout = ref(''); // hodnota pod kurzorem
+const readout = ref(''); // value under the cursor
 let plot = null;
 let resizeObserver = null;
 let xs = [];
@@ -57,7 +57,7 @@ onMounted(() => {
       series: [
         {},
         {
-          label: 'Kmitání',
+          label: 'Vibration',
           stroke: cssVar('--chart-waveform'),
           width: 1,
           points: { show: false },

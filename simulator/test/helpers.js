@@ -1,4 +1,4 @@
-// Pomocné funkce pro testy.
+// Helper functions for the tests.
 import { PumpModel } from '../src/model/pump.js';
 import { rms } from '../../shared/signal.js';
 
@@ -6,7 +6,7 @@ export function runFor(model, seconds) {
   for (let i = 0; i < seconds; i++) model.step();
 }
 
-/** Stroj ustálený na zadaných otáčkách. */
+/** A machine settled at the given speed. */
 export function steadyMachine(speed, { seed = 1, seconds = 30 * 60 } = {}) {
   const model = new PumpModel({ seed });
   model.write('SpeedSetpoint', speed);
@@ -15,7 +15,7 @@ export function steadyMachine(speed, { seed = 1, seconds = 30 * 60 } = {}) {
   return model;
 }
 
-/** Průměr měřených hodnot a RMS za `seconds` sekund. */
+/** Average of the measured values and RMS over `seconds` seconds. */
 export function average(model, seconds = 60) {
   const sum = { speed: 0, pressure: 0, current: 0, temperature: 0, rms: 0, peak: 0 };
   for (let i = 0; i < seconds; i++) {

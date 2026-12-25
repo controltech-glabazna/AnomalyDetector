@@ -1,5 +1,5 @@
-// Detektor v backendu: do služby jde jen pět veličin, okno s mezerou nebo doplněnými
-// hodnotami vede na „Sbírám data“, učení zamkne poruchy.
+// Detector in the backend: only five quantities go to the service, a window with a gap or filled-in
+// values leads to "Collecting data", training locks the faults.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,7 +13,7 @@ import { startBackend } from '../src/server.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// --- části bez sítě ---
+// --- parts without the network ---
 
 function records(n, { step = 1000, filledAt = -1, gapAt = -1 } = {}) {
   const out = [];
@@ -23,7 +23,7 @@ function records(n, { step = 1000, filledAt = -1, gapAt = -1 } = {}) {
     out.push({
       t,
       speed: 1500, pressure: 4, current: 14, temperature: 60, rms: 1.5, crest: 2.9,
-      // tagy ze složky Simulation a další pole, která do sítě nesmí
+      // tags from the Simulation folder and other fields that must not reach the detector
       faultActive: true, faultLevel: 80, faultType: 2, faultMode: 1, faultSeverity: 100, faultSpeedup: 10,
       programActive: true, running: true, speedSetpoint: 1500, filled: i === filledAt,
     });
@@ -32,26 +32,27 @@ function records(n, { step = 1000, filledAt = -1, gapAt = -1 } = {}) {
   return out;
 }
 
-test('do služby jde jen pět veličin, nic ze složky Simulation', () => {
+test('only five quantities go to the service, nothing from the Simulation folder', () => {
   const payload = buildScorePayload(records(60));
   assert.deepEqual(Object.keys(payload).sort(), [...QUANTITIES].sort());
   for (const name of QUANTITIES) assert.equal(payload[name].length, 60);
   assert.ok(!JSON.stringify(payload).includes('fault'));
 });
 
-test('okno: jen 60 záznamů po sobě, bez mezer a bez doplněných hodnot', () => {
+test('window: only 60 consecutive records, without gaps and without filled-in values', () => {
   assert.equal(isWindowValid(records(60)), true);
-  assert.equal(isWindowValid(records(59)), false, 'okno se ještě neplnilo');
-  assert.equal(isWindowValid(records(60, { gapAt: 30 })), false, 'chybí sekundy');
-  assert.equal(isWindowValid(records(60, { filledAt: 10 })), false, 'záznam doplněný poslední známou hodnotou');
-  assert.equal(isWindowValid(records(60, { step: 100 }), 100), true, 'zrychlený test s rozestupem 100 ms');
+  assert.equal(isWindowValid(records(59)), false, 'the window is not full yet');
+  assert.equal(isWindowValid(records(60, { gapAt: 30 })), false, 'seconds are missing');
+  assert.equal(isWindowValid(records(60, { filledAt: 10 })), false, 'a record filled in with the last known value');
+  assert.equal(isWindowValid(records(60, { step: 100 }), 100), true, 'accelerated test with 100 ms spacing');
 });
 
-// --- celý řetězec s falešnou službou sítě ---
+// --- the whole chain with a fake detection service ---
 
 const SIM_PORT = 4873;
-const received = []; // co služba dostala na /score
+const received = []; // what the service received at /score
 let mlState = 'ready';
+let trainStatus = 200; // a different status makes training fail
 let fakeMl;
 let fakeMlUrl;
 let sim;
@@ -60,7 +61,7 @@ let ws;
 const messages = [];
 const dataDir = mkdtempSync(join(tmpdir(), 'detector-test-'));
 
-function startFakeMl() {
+function startFakeMl(port = 0) {
   return new Promise((resolve) => {
     fakeMl = http.createServer((req, res) => {
       let body = '';
@@ -71,7 +72,7 @@ function startFakeMl() {
           res.end(JSON.stringify(data));
         };
         if (req.url === '/status') {
-          return json(200, { state: mlState, progress: { phase: 'training', fraction: 0.5, message: 'Učení' }, error: null, model: { threshold: 0.2 } });
+          return json(200, { state: mlState, progress: { phase: 'training', fraction: 0.5, message: 'Training' }, error: null, model: { threshold: 0.2 } });
         }
         if (req.url === '/score') {
           received.push(JSON.parse(body));
@@ -79,8 +80,9 @@ function startFakeMl() {
         }
         if (req.url === '/reset') return json(200, { ok: true });
         if (req.url === '/train') {
+          if (trainStatus !== 200) return json(trainStatus, { detail: 'test failure' });
           const { csv } = JSON.parse(body);
-          if (!existsSync(join(dataDir, csv))) return json(400, { detail: 'CSV neexistuje' });
+          if (!existsSync(join(dataDir, csv))) return json(400, { detail: 'CSV does not exist' });
           mlState = 'training';
           setTimeout(() => (mlState = 'ready'), 1500);
           return json(200, {});
@@ -88,7 +90,7 @@ function startFakeMl() {
         json(404, {});
       });
     });
-    fakeMl.listen(0, '127.0.0.1', () => {
+    fakeMl.listen(port, '127.0.0.1', () => {
       fakeMlUrl = `http://127.0.0.1:${fakeMl.address().port}`;
       resolve();
     });
@@ -102,7 +104,7 @@ async function waitFor(condition, timeoutMs, what) {
     if (condition()) return;
     await sleep(50);
   }
-  assert.fail(`nedočkal jsem se: ${what}`);
+  assert.fail(`timed out waiting for: ${what}`);
 }
 
 before(async () => {
@@ -119,7 +121,7 @@ before(async () => {
   ws = new WebSocket(`ws://127.0.0.1:${backend.port}/ws`);
   ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
   await new Promise((r) => ws.once('open', r));
-  await waitFor(() => lastStatus()?.opcua === 'connected', 10000, 'připojení k simulátoru');
+  await waitFor(() => lastStatus()?.opcua === 'connected', 10000, 'connection to the simulator');
 });
 
 after(async () => {
@@ -130,44 +132,66 @@ after(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('než se okno naplní, stav je Sbírám data; pak Hlídání a do služby jde jen pět veličin', async () => {
-  await waitFor(() => lastStatus()?.detector?.state === 'collecting', 5000, 'stav Sbírám data');
+test('until the window is full the state is Collecting data; then Monitoring, and only five quantities go to the service', async () => {
+  await waitFor(() => lastStatus()?.detector?.state === 'collecting', 5000, 'state Collecting data');
   for (let i = 0; i < 75; i++) {
     sim.tick();
     await sleep(100);
   }
-  await waitFor(() => received.length >= 5, 5000, 'okna ve službě');
+  await waitFor(() => received.length >= 5, 5000, 'windows in the service');
   assert.equal(lastStatus().detector.state, 'monitoring');
   for (const body of received) {
-    assert.deepEqual(Object.keys(body).sort(), [...QUANTITIES].sort(), 'jen pět veličin');
+    assert.deepEqual(Object.keys(body).sort(), [...QUANTITIES].sort(), 'only five quantities');
     for (const name of QUANTITIES) assert.equal(body[name].length, 60);
   }
-  assert.ok(messages.some((m) => m.type === 'detection'), 'výsledek jde na web');
+  assert.ok(messages.some((m) => m.type === 'detection'), 'the result goes to the web');
 });
 
-test('po výpadku dat je stav znovu Sbírám data', async () => {
-  await sleep(1500); // žádné kroky -> mezera v datech
+test('after a data outage the state is Collecting data again', async () => {
+  await sleep(1500); // no steps -> a gap in the data
   sim.tick();
-  await waitFor(() => lastStatus()?.detector?.state === 'collecting', 3000, 'Sbírám data po mezeře');
+  await waitFor(() => lastStatus()?.detector?.state === 'collecting', 3000, 'Collecting data after a gap');
 });
 
-test('Naučit: poruchy se vypnou a zamknou, vygenerují se data, pak se odemknou', async () => {
-  // nejdřív zapnout ruční poruchu, učení ji musí vypnout
+test('Learn: faults are turned off and locked, data is generated, then they are unlocked', async () => {
+  // turn a manual fault on first, training must turn it off
   ws.send(JSON.stringify({ type: 'command', id: 1, tag: 'faultMode', value: 1 }));
-  await waitFor(() => sim.model.faults.mode === 1, 3000, 'režim ručně');
+  await waitFor(() => sim.model.faults.mode === 1, 3000, 'manual mode');
 
   ws.send(JSON.stringify({ type: 'train' }));
-  await waitFor(() => lastStatus()?.detector?.faultsLocked === true, 3000, 'zamčené poruchy');
-  assert.equal(sim.model.faults.mode, 0, 'poruchy vypnuté');
+  await waitFor(() => lastStatus()?.detector?.faultsLocked === true, 3000, 'locked faults');
+  assert.equal(sim.model.faults.mode, 0, 'faults off');
 
   ws.send(JSON.stringify({ type: 'command', id: 2, tag: 'faultMode', value: 2 }));
-  await waitFor(() => messages.some((m) => m.type === 'commandResult' && m.id === 2), 3000, 'odpověď');
+  await waitFor(() => messages.some((m) => m.type === 'commandResult' && m.id === 2), 3000, 'reply');
   const locked = messages.find((m) => m.type === 'commandResult' && m.id === 2);
   assert.equal(locked.ok, false);
-  assert.match(locked.error, /zamčené/);
+  assert.match(locked.error, /locked/);
 
-  await waitFor(() => lastStatus()?.detector?.state === 'training', 10000, 'stav Učení');
-  await waitFor(() => lastStatus()?.detector?.faultsLocked === false, 20000, 'odemčení po učení');
+  await waitFor(() => lastStatus()?.detector?.state === 'training', 10000, 'state Training');
+  await waitFor(() => lastStatus()?.detector?.faultsLocked === false, 20000, 'unlocked after training');
   assert.equal(lastStatus().detector.error, null);
-  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h.csv')), 'data pro učení vygenerovaná');
+  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h.csv')), 'training data generated');
+});
+
+test('an error is recognised by its code: an unreachable service clears by itself, failed training stays', async () => {
+  const port = fakeMl.address().port;
+  const stopFakeMl = () =>
+    new Promise((r) => {
+      fakeMl.close(r);
+      fakeMl.closeAllConnections();
+    });
+  await stopFakeMl();
+  await waitFor(() => lastStatus()?.detector?.errorCode === 'SERVICE_UNREACHABLE', 5000, 'service unreachable');
+  assert.equal(lastStatus().detector.state, 'error');
+
+  await startFakeMl(port);
+  await waitFor(() => lastStatus()?.detector?.errorCode === null, 5000, 'error cleared');
+  assert.equal(lastStatus().detector.error, null);
+
+  trainStatus = 500;
+  ws.send(JSON.stringify({ type: 'train' }));
+  await waitFor(() => lastStatus()?.detector?.errorCode === 'TRAINING_FAILED', 20000, 'failed training');
+  await sleep(600); // several /status checks (every 200 ms)
+  assert.equal(lastStatus().detector.errorCode, 'TRAINING_FAILED');
 });

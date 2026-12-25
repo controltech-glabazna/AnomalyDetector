@@ -1,9 +1,9 @@
-"""Výpočet odchylek, hranic a skóre pro všechny varianty detektoru (viz config.py).
+"""Computing deviations, limits and the score for all detector variants (see config.py).
 
-Stejný kód používá učení (určení hranic), test i živá služba, takže test měří
-přesně to, co běží naživo.
+The same code is used by training (setting the limits), the test and the live service, so the test
+measures exactly what runs live.
 
-Skóre je vždy „poměr k hranici“: 1 = přesně na hranici, víc než 1 = anomálie.
+The score is always a "ratio to the limit": 1 = exactly at the limit, more than 1 = anomaly.
 """
 
 from __future__ import annotations
@@ -21,14 +21,14 @@ SPEED = QUANTITIES.index("speed")
 TEMPERATURE = QUANTITIES.index("temperature")
 
 
-# --- zakrývání ---
+# --- masking ---
 
 def _mask_positions(q: int) -> np.ndarray:
-    """Které z 300 hodnot se zakryjí, když se zakrývá veličina q (vektor je uspořádaný po veličinách)."""
+    """Which of the 300 values are hidden when quantity q is masked (the vector is ordered by quantity)."""
     mask = np.zeros(VALUES_SIZE, dtype=bool)
     start = q * WINDOW
     if q == TEMPERATURE:
-        start += TEMPERATURE_VISIBLE_SECONDS  # začátek okna teploty zůstane vidět
+        start += TEMPERATURE_VISIBLE_SECONDS  # the start of the temperature window stays visible
     mask[start : (q + 1) * WINDOW] = True
     return mask
 
@@ -37,10 +37,10 @@ MASKS = np.stack([_mask_positions(q) for q in range(N_Q)])  # (5, 300)
 
 
 def masked_input(values: torch.Tensor, qs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Vstup se zakrytou veličinou: zakryté hodnoty = 0 (= průměr po normalizaci) + 5 čísel „co je zakryté“.
+    """Input with a hidden quantity: hidden values = 0 (= the mean after normalisation) + 5 numbers "what is hidden".
 
-    values: (N, 300) normalizované hodnoty, qs: (N,) index zakryté veličiny pro každé okno.
-    Vrací (vstup sítě (N, 305), maska zakrytých pozic (N, 300)).
+    values: (N, 300) normalised values, qs: (N,) index of the hidden quantity for each window.
+    Returns (network input (N, 305), mask of hidden positions (N, 300)).
     """
     mask = torch.from_numpy(MASKS)[qs]  # (N, 300)
     flags = torch.nn.functional.one_hot(qs, N_Q).to(values.dtype)
@@ -48,16 +48,16 @@ def masked_input(values: torch.Tensor, qs: torch.Tensor) -> tuple[torch.Tensor, 
 
 
 def model_sizes(config: dict) -> tuple[int, int]:
-    """Velikost vstupu a výstupu sítě podle nastavení."""
+    """Size of the network input and output for the given configuration."""
     vol = N_Q if config["volatility"] == "network" else 0
     flags = N_Q if config["masked"] else 0
     return VALUES_SIZE + vol + flags, VALUES_SIZE + vol
 
 
 def training_loss(model: Autoencoder, config: dict, batch: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
-    """Chyba pro učení (batch = normalizované vektory, u kolísání v síti i s ním)."""
+    """Training error (batch = normalised vectors, including the fluctuation if it goes to the network)."""
     if config["masked"]:
-        # každé okno dostane náhodně zakrytou jednu veličinu; chyba se počítá jen na zakrytých místech
+        # each window gets one randomly hidden quantity; the error is computed only at the hidden positions
         qs = torch.randint(0, N_Q, (len(batch),), generator=generator)
         x, mask = masked_input(batch, qs)
         sq = (model(x) - batch) ** 2
@@ -65,33 +65,33 @@ def training_loss(model: Autoencoder, config: dict, batch: torch.Tensor, generat
     return group_errors(batch, model(batch)).mean(dim=1).mean()
 
 
-# --- odchylky pro okna ---
+# --- deviations of windows ---
 
 @dataclass
 class Prepared:
-    windows: np.ndarray  # (N, 60, 5) upravené hodnoty (po logaritmu)
-    vols: np.ndarray  # (N, 5) kolísání (log)
-    net_input: np.ndarray  # (N, 300 nebo 305) normalizované vektory pro síť
-    regime: np.ndarray  # (N,) 0 = ustálený provoz, 1 = změna otáček
+    windows: np.ndarray  # (N, 60, 5) transformed values (after the logarithm)
+    vols: np.ndarray  # (N, 5) fluctuation (log)
+    net_input: np.ndarray  # (N, 300 or 305) normalised vectors for the network
+    regime: np.ndarray  # (N,) 0 = steady operation, 1 = speed change
 
 
 def prepare(values: dict[str, np.ndarray], normalizer: Normalizer, config: dict) -> Prepared:
-    """Dlouhé řady pěti veličin -> všechna okna, kolísání, vstup sítě a režim."""
+    """Long series of five quantities -> all windows, fluctuation, network input and regime."""
     windows = make_windows(transform(values))
     vols = volatility(windows)
     vectors = normalizer.to_vectors(windows, vols)  # (N, 305)
     net_input = vectors if config["volatility"] == "network" else vectors[:, :VALUES_SIZE]
-    speed = windows[:, :, SPEED]  # otáčky se nelogaritmují, jsou v ot/min
+    speed = windows[:, :, SPEED]  # speed is not put through the logarithm, it is in rpm
     regime = ((speed.max(axis=1) - speed.min(axis=1)) > REGIME_SPEED_RANGE).astype(np.int64)
     return Prepared(windows, vols, np.ascontiguousarray(net_input), regime)
 
 
 @torch.no_grad()
 def network_errors(model: Autoencoder, config: dict, net_input: np.ndarray, batch: int = 4096):
-    """Odchylky sítě.
+    """Deviations of the network.
 
-    Vrací (E (N, 5) chyba hodnot každé veličiny, Evol (N, 5) nebo None, odhad hodnot (N, 300) normalizovaně).
-    Se zakrýváním: každá veličina se zakryje zvlášť a E je chyba jejího dopočítání.
+    Returns (E (N, 5) value error of each quantity, Evol (N, 5) or None, estimated values (N, 300) normalised).
+    With masking: each quantity is hidden separately and E is the error of filling it in.
     """
     model.eval()
     E_parts, Evol_parts, recon_parts = [], [], []
@@ -100,7 +100,7 @@ def network_errors(model: Autoencoder, config: dict, net_input: np.ndarray, batc
         if config["masked"]:
             values = x[:, :VALUES_SIZE]
             E = torch.zeros(len(x), N_Q)
-            recon = values.clone()  # nezakryté části (začátek teploty) zůstanou naměřené
+            recon = values.clone()  # parts that are not hidden (start of temperature) stay as measured
             for q in range(N_Q):
                 qs = torch.full((len(x),), q, dtype=torch.long)
                 inp, mask = masked_input(values, qs)
@@ -124,24 +124,24 @@ def network_errors(model: Autoencoder, config: dict, net_input: np.ndarray, batc
 
 
 def volatility_ratio(vols: np.ndarray, band: dict) -> np.ndarray:
-    """Poměr kolísání k jeho zdravému rozpětí (N, 5): 1 = na kraji rozpětí, víc = mimo.
+    """Ratio of the fluctuation to its healthy range (N, 5): 1 = at the edge of the range, more = outside.
 
-    Kolísání je v logaritmu, takže exp(spodní mez - kolísání) říká, kolikrát je kolísání
-    menší než nejmenší zdravé (zamrzlý snímač), a exp(kolísání - horní mez), kolikrát větší.
+    The fluctuation is a logarithm, so exp(lower bound - fluctuation) says how many times the fluctuation is
+    smaller than the smallest healthy one (frozen sensor), and exp(fluctuation - upper bound) how many times larger.
     """
     lo, hi = np.asarray(band["lo"]), np.asarray(band["hi"])
     return np.maximum(np.exp(lo - vols), np.exp(vols - hi))
 
 
-# --- hranice (při učení) ---
+# --- limits (during training) ---
 
 def fit_thresholds(config: dict, prepared: Prepared, E: np.ndarray, Evol: np.ndarray | None) -> dict:
-    """Určí hranice z odložené (validační) části zdravých dat."""
+    """Sets the limits from the held-out (validation) part of healthy data."""
     p = config["value_percentile"]
     thresholds: dict = {}
     if config["volatility"] == "separate":
         low, high = config["volatility_band"]
-        margin = np.log(config.get("volatility_margin", 1.0))  # kolísání je v logaritmu
+        margin = np.log(config.get("volatility_margin", 1.0))  # the fluctuation is a logarithm
         thresholds["volatility_band"] = {
             "lo": (np.percentile(prepared.vols, low, axis=0) - margin).tolist(),
             "hi": (np.percentile(prepared.vols, high, axis=0) + margin).tolist(),
@@ -154,25 +154,25 @@ def fit_thresholds(config: dict, prepared: Prepared, E: np.ndarray, Evol: np.nda
         for regime in (0, 1):
             rows = E[prepared.regime == regime]
             if len(rows) < 100:
-                raise ValueError(f"Málo oken v režimu {'změna otáček' if regime else 'ustálený provoz'} ({len(rows)}).")
+                raise ValueError(f"Too few windows in the regime {'speed change' if regime else 'steady operation'} ({len(rows)}).")
             per_regime.append((np.percentile(rows, p, axis=0) * config.get("threshold_margin", 1.0)).tolist())
-        thresholds["per_regime"] = per_regime  # [ustálený, změna] × 5 veličin
+        thresholds["per_regime"] = per_regime  # [steady, change] × 5 quantities
     return thresholds
 
 
-# --- skóre (při hlídání a v testu) ---
+# --- score (in monitoring and in the test) ---
 
 @dataclass
 class Analysis:
-    score: np.ndarray  # (N,) celkové skóre jako poměr k hranici (hranice = 1)
-    ratios: np.ndarray  # (N, 5) poměr každé veličiny k její hranici
-    contributions: np.ndarray  # (N, 5) podíl veličin na odchylce
+    score: np.ndarray  # (N,) overall score as a ratio to the limit (limit = 1)
+    ratios: np.ndarray  # (N, 5) ratio of each quantity to its limit
+    contributions: np.ndarray  # (N, 5) share of each quantity in the deviation
     regime: np.ndarray  # (N,)
-    value_ratios: np.ndarray  # (N, 5) poměr odchylky hodnot k hranici
-    volatility_ratios: np.ndarray | None  # (N, 5) poměr kolísání k jeho zdravému rozpětí (když se hodnotí zvlášť)
-    value_direction: np.ndarray  # (N, 5) +1 = naměřeno nad odhadem, -1 = pod odhadem
-    volatility_low: np.ndarray  # (N, 5) True = kolísání pod zdravým rozpětím (např. zamrzlý snímač)
-    expected: np.ndarray | None = None  # (N, 60, 5) odhad hodnot v jednotkách
+    value_ratios: np.ndarray  # (N, 5) ratio of the value deviation to the limit
+    volatility_ratios: np.ndarray | None  # (N, 5) ratio of the fluctuation to its healthy range (when evaluated separately)
+    value_direction: np.ndarray  # (N, 5) +1 = measured above the estimate, -1 = below the estimate
+    volatility_low: np.ndarray  # (N, 5) True = fluctuation below the healthy range (e.g. a frozen sensor)
+    expected: np.ndarray | None = None  # (N, 60, 5) estimated values in units
 
 
 def analyze(model: Autoencoder, normalizer: Normalizer, config: dict, thresholds: dict,
@@ -187,9 +187,9 @@ def analyze(model: Autoencoder, normalizer: Normalizer, config: dict, thresholds
         else:
             groups = np.concatenate([E, Evol], axis=1)
         score = groups.mean(axis=1) / thr
-        value_ratios = E / thr  # pro podíl veličin
+        value_ratios = E / thr  # for the shares of quantities
     else:
-        thr = np.asarray(thresholds["per_regime"])[prepared.regime]  # (N, 5) hranice podle režimu okna
+        thr = np.asarray(thresholds["per_regime"])[prepared.regime]  # (N, 5) limits by the regime of the window
         value_ratios = E / thr
         score = value_ratios.max(axis=1)
 
@@ -206,10 +206,10 @@ def analyze(model: Autoencoder, normalizer: Normalizer, config: dict, thresholds
         ratios = value_ratios
         contributions = ratios / np.maximum(ratios.sum(axis=1, keepdims=True), 1e-12)
 
-    # směr odchylky hodnot: průměr (naměřeno - odhad) na místech, která síť odhadovala
+    # direction of the value deviation: mean of (measured - estimate) at the positions the network estimated
     n = len(recon)
     diff = (prepared.net_input[:, :VALUES_SIZE] - recon).reshape(n, N_Q, WINDOW)
-    weights = MASKS.reshape(N_Q, N_Q, WINDOW)[np.arange(N_Q), np.arange(N_Q)]  # (5, 60) odhadovaná místa
+    weights = MASKS.reshape(N_Q, N_Q, WINDOW)[np.arange(N_Q), np.arange(N_Q)]  # (5, 60) estimated positions
     value_direction = np.where((diff * weights).sum(axis=2) >= 0, 1, -1)
     if "volatility_band" in thresholds:
         volatility_low = prepared.vols < np.asarray(thresholds["volatility_band"]["lo"])

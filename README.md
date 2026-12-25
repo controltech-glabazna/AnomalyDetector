@@ -1,37 +1,37 @@
 # AnomalyDetector
 
-Ukázka: simulátor čerpadla s motorem, neuronová síť naučená na jeho normální provoz a web, který ukáže anomálie. Zadání je v [ZADANI.md](ZADANI.md).
+A demo: a simulator of a pump with a motor, a neural network trained on its normal operation, and a web that shows anomalies. The specification is in [SPEC.md](SPEC.md).
 
-## Blok 1: simulátor (`simulator/`)
+## Block 1: simulator (`simulator/`)
 
-Instalace (jednou):
+Installation (once):
 
 ```powershell
 cd simulator
 npm install
 ```
 
-| Příkaz | Co dělá |
+| Command | What it does |
 | --- | --- |
-| `npm start` | OPC UA server na `opc.tcp://localhost:4860/UA/PumpSimulator`, nové hodnoty každou sekundu |
-| `npm test` | testy modelu, RMS, generátoru a OPC UA serveru (asi 1 minuta) |
-| `npm run overview` | přehled hodnot při několika otáčkách a u každé poruchy |
-| `npm run generate` | 8 h provozu bez poruch do `data/pump_seed1_8h.csv` |
+| `npm start` | OPC UA server at `opc.tcp://localhost:4860/UA/PumpSimulator`, new values every second |
+| `npm test` | tests of the model, RMS, the generator and the OPC UA server (about 1 minute) |
+| `npm run overview` | overview of the values at several speeds and for each fault |
+| `npm run generate` | 8 h of operation without faults to `data/pump_seed1_8h.csv` |
 
-Volby generátoru: `npm run generate -- --hours 8 --seed 1 --faults --out ..\data\soubor.csv`. Volba `--faults` zapne režim poruch „náhodně“ a přidá sloupce `fault_type, fault_level`.
+Generator options: `npm run generate -- --hours 8 --seed 1 --faults --out ..\data\file.csv`. The option `--faults` turns on the "random" fault mode and adds the columns `fault_type, fault_level`.
 
-Proměnné prostředí serveru: `PORT` (výchozí 4860) a `SEED` (výchozí 1). Výchozí stav po spuštění: stroj stojí, žádané otáčky 1500, program vypnutý, poruchy „žádné“, síla 100 %, zrychlení 1.
+Environment variables of the server: `PORT` (default 4860) and `SEED` (default 1). State after start: machine stopped, speed setpoint 1500, program off, faults "none", severity 100 %, speedup 1.
 
-Kód:
+Code:
 
-- `src/model/` je model stroje bez OPC UA: `pump.js` (fyzika, měření, zápis tagů), `program.js`, `faults.js`, `vibration.js`, `random.js`
-- `src/server.js` je OPC UA server
-- `src/dataset.js` a `src/generate.js` obsluhují zrychlené generování
-- `../shared/signal.js` počítá RMS, sdílí ho generátor i backend
+- `src/model/` is the machine model without OPC UA: `pump.js` (physics, measurement, tag writes), `program.js`, `faults.js`, `vibration.js`, `random.js`
+- `src/server.js` is the OPC UA server
+- `src/dataset.js` and `src/generate.js` handle accelerated generation
+- `../shared/signal.js` computes RMS, shared by the generator and the backend
 
-## Blok 2: backend a stránka Stroj (`backend/`, `web/`)
+## Block 2: backend and the Machine page (`backend/`, `web/`)
 
-Instalace (jednou):
+Installation (once):
 
 ```powershell
 cd backend
@@ -40,7 +40,7 @@ cd ..\web
 npm install
 ```
 
-Spuštění ve třech oknech PowerShellu:
+Start in three PowerShell windows:
 
 ```powershell
 cd simulator
@@ -57,179 +57,183 @@ cd web
 npm run dev
 ```
 
-Stránka Stroj: http://localhost:5180
+Machine page: http://localhost:5180
 
-| Část | Port | Proměnné prostředí |
+| Part | Port | Environment variables |
 | --- | --- | --- |
-| backend | 3100 | `PORT`, `OPCUA_URL` (výchozí `opc.tcp://localhost:4860/UA/PumpSimulator`), `ALLOWED_ORIGINS` (výchozí `http://localhost:5180,http://127.0.0.1:5180`) |
-| web | 5180 | `PORT`, `BACKEND_URL` (výchozí `http://127.0.0.1:3100`) |
+| backend | 3100 | `PORT`, `OPCUA_URL` (default `opc.tcp://localhost:4860/UA/PumpSimulator`), `ALLOWED_ORIGINS` (default `http://localhost:5180,http://127.0.0.1:5180`) |
+| web | 5180 | `PORT`, `BACKEND_URL` (default `http://127.0.0.1:3100`) |
 
-`npm test` v `backend/` spustí testy: crest factor, historie, skládání záznamů podle času zdroje, kontrola povelů a celý řetězec simulátor → backend → WebSocket (60 kroků = 60 záznamů, povely, restart simulátoru).
+`npm test` in `backend/` runs the tests: crest factor, history, assembling records by source time, command checks and the whole chain simulator → backend → WebSocket (60 steps = 60 records, commands, simulator restart).
 
-Kód:
+Code:
 
-- `backend/src/opcuaSource.js` je OPC UA klient se znovupřipojením
-- `backend/src/assembler.js` skládá hodnoty do záznamů podle času zdroje
-- `backend/src/history.js` drží 30 minut historie
-- `backend/src/commands.js` kontroluje povely
-- `backend/src/server.js` obsluhuje WebSocket `/ws` a stav na `/api/health`
-- `web/src/composables/useMachine.js` je spojení s backendem
-- `web/src/styles/theme.css` obsahuje všechny barvy včetně grafů
+- `backend/src/opcuaSource.js` is the OPC UA client with reconnection
+- `backend/src/assembler.js` assembles values into records by source time
+- `backend/src/history.js` keeps 30 minutes of history
+- `backend/src/commands.js` checks commands
+- `backend/src/server.js` serves the WebSocket `/ws` and the state at `/api/health`
+- `web/src/composables/useMachine.js` is the connection to the backend
+- `web/src/styles/theme.css` holds all colours including the charts
 
-## Blok 3: neuronová síť (`ml/`)
+## Block 3: neural network (`ml/`)
 
-Python 3.13 (instaluje ho `uv` jen pro tento projekt), PyTorch 2.15 jen na procesor, FastAPI. Služba poslouchá jen na `127.0.0.1:8100`.
+Python 3.13 (installed by `uv` for this project only), PyTorch 2.15 on the CPU only, FastAPI. The service listens only on `127.0.0.1:8100`.
 
-Instalace (jednou):
+Installation (once):
 
 ```powershell
 cd ml
 uv sync
 ```
 
-Spuštění služby (čtvrté okno PowerShellu, vedle simulátoru, backendu a webu):
+Starting the service (a fourth PowerShell window, next to the simulator, backend and web):
 
 ```powershell
 cd ml
 uv run python -m anomaly.service
 ```
 
-| Příkaz (v `ml/`) | Co dělá |
+| Command (in `ml/`) | What it does |
 | --- | --- |
-| `uv run python -m anomaly.service` | služba sítě: `/status`, `/train`, `/score`, `/reset` |
-| `uv run python -m anomaly.evaluate` | závěrečný test naučeného modelu (seedy 606, 707, 808, asi 1 min) |
-| `uv run python -m anomaly.evaluate --set dev` | vyhodnocení na vývojových datech (seedy 501, 502, 505) |
-| `uv run python -m anomaly.tuning first step1 ...` | ladění krok po kroku na vývojových datech, tabulka v `data/dev/tuning.json` |
-| `uv run python -m anomaly.train --csv ..\data\training\train_seed101_24h.csv` | učení z příkazové řádky (jinak tlačítko Naučit) |
-| `uv run pytest` | testy Python části |
+| `uv run python -m anomaly.service` | detection service: `/status`, `/train`, `/score`, `/reset` |
+| `uv run python -m anomaly.evaluate` | final test of the trained model (seeds 606, 707, 808, about 1 min) |
+| `uv run python -m anomaly.evaluate --set dev` | evaluation on development data (seeds 501, 502, 505) |
+| `uv run python -m anomaly.tuning first step1 ...` | step-by-step tuning on development data, table in `data/dev/tuning.json` |
+| `uv run python -m anomaly.train --csv ..\data\training\train_seed101_24h.csv` | training from the command line (otherwise the Learn button) |
+| `uv run pytest` | tests of the Python part |
 
-Backend se ke službě připojuje na `http://127.0.0.1:8100` (proměnná `ML_URL`). Model, nastavení, normalizace a hranice jsou v `data/model/` a po restartu služby se načtou.
+The backend connects to the service at `http://127.0.0.1:8100` (variable `ML_URL`). The model, configuration, normalisation and limits are in `data/model/` and are loaded after a service restart.
 
-### Jak detektor funguje (současná verze)
+### How the detector works (current version)
 
-- **Vstup:** okno 60 s pěti veličin (otáčky, tlak, proud, teplota, RMS). Tlak, proud a RMS se převádějí na `log(x + c)`, kde c je nad šumem snímače: 0,1 bar, 0,5 A a 0,1 mm/s. Normalizace se počítá z trénovací části: od hodnoty se odečte průměr a výsledek se vydělí směrodatnou odchylkou.
-- **Zakrývání:** síť (300 + 5 → 128 → 32 → 8 → 32 → 128 → 300) dostane okno, ve kterém je jedna veličina zakrytá, a k tomu informaci, která to je. Zakrytou veličinu má dopočítat z ostatních.
-  - Při hlídání se postupně zakryje každá z pěti veličin a odhad se porovná s měřením.
-  - U teploty zůstává vidět prvních 15 s okna, protože teplota závisí na delší minulosti.
-  - Díky zakrývání si síť měřenou hodnotu nemůže „opsat“.
-- **Kolísání** (log směrodatné odchylky rozdílů za posledních 15 s) do sítě nejde. Porovnává se přímo se zdravým rozpětím: od nejmenší po největší hodnotu z odložené části, s rezervou 1,5× na obě strany.
-- **Hranice:** zvlášť pro každou veličinu a zvlášť pro ustálený provoz a pro změnu otáček. Režim se určuje jen z naměřených otáček v okně (rozdíl max − min nad 50 ot/min znamená změnu).
-  - Hranice je 99,9. percentil odchylky na odložené části × rezerva 3. Rezerva je určená na vývojových zdravých datech.
-  - **Skóre** je největší poměr odchylky k její hranici, takže hranice je 1. Podíl veličin se počítá ze stejných poměrů.
-- **Data pro učení:** 24 h zdravého provozu se seedem 101, tedy 48 úseků po 30 min. Na hranice jde každý 4. úsek. Obě části obsahují stání, rozjezd, všechna pásma otáček a ustálený běh na 1800 ot/min. Učení má 40 průchodů s pevným seedem 42 a trvá asi 40 s, celé „Naučit“ i s generováním asi minutu.
-- **Hlášení** začne po 3 s nad hranicí a skončí po 10 s pod ní.
-- **Z-score pro srovnání** počítá průměr a odchylku za posledních 5 min. Hlásí, když je hodnota dál než 4 odchylky, se stejným zpožděním hlášení.
+- **Input:** a 60 s window of five quantities (speed, pressure, current, temperature, RMS). Pressure, current and RMS are converted to `log(x + c)`, where c is above the sensor noise: 0.1 bar, 0.5 A and 0.1 mm/s. Normalisation is computed from the training part: the mean is subtracted from the value and the result is divided by the standard deviation.
+- **Masking:** the network (300 + 5 → 128 → 32 → 8 → 32 → 128 → 300) gets a window in which one quantity is hidden, plus the information which one it is. It has to work out the hidden quantity from the others.
+  - In monitoring each of the five quantities is hidden in turn and the estimate is compared with the measurement.
+  - For temperature the first 15 s of the window stay visible, because temperature depends on a longer past.
+  - Thanks to masking the network cannot "copy" the measured value.
+- **Fluctuation** (log of the standard deviation of differences over the last 15 s) does not go to the network. It is compared directly with the healthy range: from the smallest to the largest value of the held-out part, with a margin of 1.5× on both sides.
+- **Limits:** separate for each quantity and separate for steady operation and for speed change. The regime is determined only from the measured speed in the window (a difference max − min above 50 rpm means a change).
+  - The limit is the 99.9th percentile of the deviation on the held-out part × safety margin 3. The margin was set on healthy development data.
+  - **The score** is the largest ratio of a deviation to its limit, so the limit is 1. The shares of quantities are computed from the same ratios.
+- **Training data:** 24 h of healthy operation with seed 101, that is 48 blocks of 30 min. Every 4th block goes to the limits. Both parts contain a stop, a run-up, all speed bands and a steady run at 1800 rpm. Training has 40 passes with a fixed seed 42 and takes about 40 s, the whole "Learn" including generation about a minute.
+- **The alarm** starts after 3 s above the limit and ends after 10 s below it.
+- **Z-score for comparison** computes the mean and deviation over the last 5 min. It reports when a value is more than 4 deviations away, with the same alarm delay.
 
-### Ladění na vývojových datech (seedy 501, 502, 505)
+### Tuning on development data (seeds 501, 502, 505)
 
-Ladilo se po jednom kroku. Učení vždy na seedu 101, testovací seedy se při ladění nepoužívaly. Sloupce se seedem 505 jsou poruchy na plnou sílu a počítají se jen poruchy zachycené **během poruchy**, v závorce je medián zpoždění.
+Tuning went one step at a time. Training was always on seed 101, the test seeds were not used for tuning. The columns with seed 505 are faults at full severity and count only faults caught **during the fault**, with the median delay in brackets.
 
-| krok | plané/h (501) | špička | ložisko | ucpané sání | zamrzlý senzor | síla 50–100 % (502) |
+| step | false/h (501) | sensor spike | bearing wear | clogged intake | frozen sensor | severity 50–100 % (502) |
 | --- | --- | --- | --- | --- | --- | --- |
-| první verze | 0,25 | 8 z 8 (2 s) | 0 z 13 | 1 z 8 (480 s) | 10 z 16 (34 s) | 19 z 41 |
-| 1: kolísání zvlášť (rozpětí 0,05.–99,95. percentil) | 1,75 | 8 z 8 (2 s) | 0 z 13 | 3 z 8 (135 s) | 16 z 16 (13 s) | 25 z 41 |
-| 1b: širší rozpětí kolísání (min–max, rezerva 1,5×) | 0,25 | 8 z 8 (2 s) | 0 z 13 | 2 z 8 (112 s) | 16 z 16 (14 s) | 23 z 41 |
-| 2: zakrývání | 0,25 | 8 z 8 (2 s) | 0 z 13 | 2 z 8 (113 s) | 16 z 16 (14 s) | 23 z 41 |
-| 3: hranice po veličinách a režimech | 0,75 | 8 z 8 (2 s) | 11 z 13 (26 s) | 6 z 8 (26 s) | 16 z 16 (14 s) | 36 z 41 |
-| 4: 24 h dat pro učení | 1,63 | 8 z 8 (2 s) | 13 z 13 (19 s) | 5 z 8 (16 s) | 16 z 16 (14 s) | 39 z 41 |
-| 4 + rezerva hranic 2× | 0,38 | 8 z 8 (2 s) | 13 z 13 (23 s) | 5 z 8 (21 s) | 16 z 16 (14 s) | 39 z 41 |
-| **4 + rezerva hranic 3× (vybráno)** | **0,00** | 8 z 8 (2 s) | 13 z 13 (26 s) | 6 z 8 (26 s) | 16 z 16 (14 s) | 38 z 41 |
+| first version | 0.25 | 8 of 8 (2 s) | 0 of 13 | 1 of 8 (480 s) | 10 of 16 (34 s) | 19 of 41 |
+| 1: separate fluctuation check (range 0.05th–99.95th percentile) | 1.75 | 8 of 8 (2 s) | 0 of 13 | 3 of 8 (135 s) | 16 of 16 (13 s) | 25 of 41 |
+| 1b: wider fluctuation range (min–max, margin 1.5×) | 0.25 | 8 of 8 (2 s) | 0 of 13 | 2 of 8 (112 s) | 16 of 16 (14 s) | 23 of 41 |
+| 2: masking | 0.25 | 8 of 8 (2 s) | 0 of 13 | 2 of 8 (113 s) | 16 of 16 (14 s) | 23 of 41 |
+| 3: limits per quantity and regime | 0.75 | 8 of 8 (2 s) | 11 of 13 (26 s) | 6 of 8 (26 s) | 16 of 16 (14 s) | 36 of 41 |
+| 4: 24 h of training data | 1.63 | 8 of 8 (2 s) | 13 of 13 (19 s) | 5 of 8 (16 s) | 16 of 16 (14 s) | 39 of 41 |
+| 4 + limit margin 2× | 0.38 | 8 of 8 (2 s) | 13 of 13 (23 s) | 5 of 8 (21 s) | 16 of 16 (14 s) | 39 of 41 |
+| **4 + limit margin 3× (chosen)** | **0.00** | 8 of 8 (2 s) | 13 of 13 (26 s) | 6 of 8 (26 s) | 16 of 16 (14 s) | 38 of 41 |
 
-Co který krok přinesl:
+What each step brought:
 
-- **Krok 1** vyřešil zamrzlý senzor. Úzké rozpětí ale dělalo plané poplachy, protože kolísání odhadnuté ze 14 rozdílů samo občas vybočí. Krok 1b rozpětí rozšířil.
-- **Krok 2** sám na výsledku nic nezměnil, ale dopočítané hodnoty se u poruch odchylovaly 20 až 40× víc než u zdravých dat. Brzdila je jen společná hranice, kterou určovala zastavení stroje.
-- **Krok 3** to uvolnil: ložisko a sání se začala hlásit během poruchy.
-- **Krok 4** zlepšil detekci, ale hranice byly s více daty příliš těsné. Rezerva 3× je určená na vývojových zdravých datech.
-- Ve vybrané verzi chybí na seedu 505:
-  - 2 ucpaná sání **na stojícím stroji**: bez průtoku se nedají poznat,
-  - 0 ložisek, ale v kroku 3 chyběla 2 ložiska při nízkých otáčkách (345 a 456–689 ot/min).
+- **Step 1** solved the frozen sensor. The narrow range caused false alarms, though, because the fluctuation estimated from 14 differences sometimes strays by itself. Step 1b widened the range.
+- **Step 2** alone did not change the result, but for faults the estimated values deviated 20 to 40× more than for healthy data. They were held back only by the common limit, which was dominated by machine stops.
+- **Step 3** released that: bearing wear and clogged intake started to be reported during the fault.
+- **Step 4** improved detection, but with more data the limits were too tight. The 3× margin was set on healthy development data.
+- In the chosen version, the following are missed on seed 505:
+  - 2 clogged intakes **on a stopped machine**: without flow they cannot be recognised,
+  - 0 bearings, but in step 3 two bearings were missed at low speed (345 and 456–689 rpm).
 
-### Kolik přináší zakrývání (doměřeno na vývojových datech)
+### How much masking brings (measured additionally on development data)
 
-Vybrané nastavení (24 h dat, kolísání zvlášť, hranice po veličinách a režimech, rezerva 3×) jsem naučil ještě jednou s obyčejným autoencoderem bez zakrývání. Jinak je všechno stejné. Vybraná verze se podle toho neměnila.
+I trained the chosen configuration (24 h of data, separate fluctuation check, limits per quantity and regime, margin 3×) once more with a plain autoencoder without masking. Everything else is the same. The chosen version was not changed based on this.
 
-| | plané/h (501) | ložisko 505 | sání 505 | ložisko 502 | sání 502 | špička a zamrzlý senzor | celkem 502 |
+| | false/h (501) | bearing 505 | intake 505 | bearing 502 | intake 502 | spike and frozen sensor | total 502 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| se zakrýváním (vybráno) | 0,00 | 13 z 13 (26 s) | 6 z 8 (26 s) | 10 z 12 (45 s) | 5 z 6 (45 s) | stejné | 38 z 41 |
-| bez zakrývání | 0,13 | 11 z 13 (47 s) | 6 z 8 (56 s) | 6 z 12 (62 s) | 4 z 6 (91 s) | stejné | 33 z 41 |
+| with masking (chosen) | 0.00 | 13 of 13 (26 s) | 6 of 8 (26 s) | 10 of 12 (45 s) | 5 of 6 (45 s) | same | 38 of 41 |
+| without masking | 0.13 | 11 of 13 (47 s) | 6 of 8 (56 s) | 6 of 12 (62 s) | 4 of 6 (91 s) | same | 33 of 41 |
 
-Výsledky:
+Results:
 
-- Zakrývání pomáhá u poruch, které mění **vztah mezi veličinami** (ložisko: vyšší RMS při stejných otáčkách, sání: nižší tlak při stejných otáčkách).
-  - Zachytí víc ložisek, hlavně při síle 50 až 100 %: 10 proti 6 z 12.
-  - Zpoždění je zhruba poloviční.
-- Špičku a zamrzlý senzor zachytí obě varianty stejně, protože je hlídá kolísání mimo síť.
-- Bez zakrývání je na vývojových datech 1 planý poplach za 8 h.
+- Masking helps with faults that change the **relation between quantities** (bearing: higher RMS at the same speed, intake: lower pressure at the same speed).
+  - It catches more bearings, mainly at a severity of 50 to 100 %: 10 versus 6 of 12.
+  - The delay is roughly half.
+- Both variants catch the spike and the frozen sensor equally, because these are watched by the fluctuation check outside the network.
+- Without masking there is 1 false alarm in 8 h on development data.
 
-### Závěrečný test (seedy 606, 707, 808, spuštěný jednou)
+### Final test (seeds 606, 707, 808, run once)
 
-Seedy 202, 303 a 404 z první verze už jsme viděli a rozhodovali se podle nich, proto je závěrečný test na nových seedech. U současné verze je model naučený přes tlačítko Naučit. První verze je pro srovnání naučená na stejném seedu 101 a vyhodnocená na stejných datech. Počty jsou poruchy zachycené **během poruchy**, v závorce kolik dalších se ohlásilo až po opravě.
+We had already seen seeds 202, 303 and 404 from the first version and made decisions based on them, so the final test uses new seeds. The model of the current version was trained with the Learn button. The first version was trained on the same seed 101 for comparison and evaluated on the same data. The counts are faults caught **during the fault**, in brackets how many more were reported only after repair.
 
-**Plané poplachy, zdravý provoz (seed 606, 8 h):**
+**False alarms, healthy operation (seed 606, 8 h):**
 
-| | plané poplachy | za hodinu |
+| | false alarms | per hour |
 | --- | --- | --- |
-| současná verze | 0 | **0,00** |
-| první verze | 2 | 0,25 |
-| z-score | 24 | 3,01 |
+| current version | 0 | **0.00** |
+| first version | 2 | 0.25 |
+| z-score | 24 | 3.01 |
 
-**Poruchy na plnou sílu (seed 808, 8 h):**
+**Faults at full severity (seed 808, 8 h):**
 
-| porucha | současná verze, běh | současná verze, stání | první verze, běh | první verze, stání | z-score, běh | z-score, stání |
+| fault | current version, running | current version, stopped | first version, running | first version, stopped | z-score, running | z-score, stopped |
 | --- | --- | --- | --- | --- | --- | --- |
-| špička | 7 z 7 (2 s) | 2 z 2 | 7 z 7 | 2 z 2 | 4 z 7 | 0 z 2 |
-| ložisko | **9 z 9** (28 s) | 1 z 1 | 1 z 9 (+8 po opravě) | 1 z 1 | 8 z 9 (21 s) | 1 z 1 |
-| ucpané sání | **6 z 6** (28 s) | 1 z 2 | 0 z 6 (+4 po opravě) | 0 z 2 (+1) | 4 z 6 (+1) | 1 z 2 |
-| zamrzlý senzor | **12 z 12** (14 s) | 3 z 3 | 6 z 12 (+2) | 3 z 3 | 5 z 12 (+6) | 0 z 3 (+2) |
+| sensor spike | 7 of 7 (2 s) | 2 of 2 | 7 of 7 | 2 of 2 | 4 of 7 | 0 of 2 |
+| bearing wear | **9 of 9** (28 s) | 1 of 1 | 1 of 9 (+8 after repair) | 1 of 1 | 8 of 9 (21 s) | 1 of 1 |
+| clogged intake | **6 of 6** (28 s) | 1 of 2 | 0 of 6 (+4 after repair) | 0 of 2 (+1) | 4 of 6 (+1) | 1 of 2 |
+| frozen sensor | **12 of 12** (14 s) | 3 of 3 | 6 of 12 (+2) | 3 of 3 | 5 of 12 (+6) | 0 of 3 (+2) |
 
-**Poruchy se silou 50 až 100 % (seed 707, 8 h):**
+**Faults with a severity of 50 to 100 % (seed 707, 8 h):**
 
-| porucha | současná verze, běh | současná verze, stání | první verze, běh | z-score, běh |
+| fault | current version, running | current version, stopped | first version, running | z-score, running |
 | --- | --- | --- | --- | --- |
-| špička | 16 z 16 (2 s) | 1 z 1 | 16 z 16 | 9 z 16 |
-| ložisko | 12 z 12 (46 s) | 1 z 1 | 0 z 12 (+8 po opravě) | 9 z 12 (+1) |
-| ucpané sání | 9 z 10 (53 s) | – | 0 z 10 (+8 po opravě) | 5 z 10 (+4) |
-| zamrzlý senzor | 7 z 7 (15 s) | 2 z 2 | 6 z 7 (+1) | 3 z 7 (+3) |
+| sensor spike | 16 of 16 (2 s) | 1 of 1 | 16 of 16 | 9 of 16 |
+| bearing wear | 12 of 12 (46 s) | 1 of 1 | 0 of 12 (+8 after repair) | 9 of 12 (+1) |
+| clogged intake | 9 of 10 (53 s) | – | 0 of 10 (+8 after repair) | 5 of 10 (+4) |
+| frozen sensor | 7 of 7 (15 s) | 2 of 2 | 6 of 7 (+1) | 3 of 7 (+3) |
 
-Hlášení, která jen doznívají po opravě: současná verze 3 a 0 (seed 707, 808), první verze 2 a 1, z-score 18 a 18. Současná verze měla v datech s poruchami 0 planých hlášení, z-score 1.
+Alarms that only linger after a repair: current version 3 and 0 (seeds 707, 808), first version 2 and 1, z-score 18 and 18. On data with faults the current version had 0 false alarms, z-score 1.
 
-**Cíl ze zadání je na nových datech splněný.** Všechny čtyři poruchy při plné síle za běhu stroje jsou zachycené během poruchy (34 z 34) a plané poplachy jsou 0 za hodinu. Jediná nezachycená porucha na plnou sílu je ucpané sání na stojícím stroji (1 ze 2), které se bez průtoku poznat nedá.
+**The goal from the specification is met on new data.** All four faults at full severity on a running machine are caught during the fault (34 of 34) and there are 0 false alarms per hour. The only missed fault at full severity is a clogged intake on a stopped machine (1 of 2), which cannot be recognised without flow.
 
-Omezení:
+Limitations:
 
-- Ložisko při nízkých otáčkách (pod ~700 ot/min) dává slabý signál. Na vývojových datech v kroku 3 se 2 taková ložiska nezachytila.
-- Na vývojových zdravých datech mělo nejhorší plané hlášení před rezervou poměr 2,75. Rezerva 3× tak má odstup jen asi 10 %.
+- Bearing wear at low speed (below ~700 rpm) gives a weak signal. On development data, 2 such bearings were missed in step 3.
+- On healthy development data the worst false alarm before the margin had a ratio of 2.75. The 3× margin thus leaves only about 10 % of headroom.
+- A cold start straight to a high speed is close to the limit or over it. Measured with the saved model on a healthy machine at 22 °C, 10 starts (seeds 2001–2010) for each speed:
+  - to 1500 rpm the score peaks at 0.92 to 0.94 within 3 s, without an alarm,
+  - to 1800 rpm it peaks at 1.05 to 1.07 and all 10 starts cause a false alarm,
+  - starts to 600 and 1000 rpm stay at 0.89 or below.
 
-## Blok 4: stránka Anomálie
+## Block 4: Anomalies page
 
-Stránky **Stroj** a **Anomálie** se přepínají záložkami v hlavičce. Každou jde otevřít v samostatném okně: http://localhost:5180/#/stroj a http://localhost:5180/#/anomalie.
+The **Machine** and **Anomalies** pages are switched with tabs in the header. Each can be opened in its own window: http://localhost:5180/#/machine and http://localhost:5180/#/anomalies.
 
-Co je na stránce Anomálie:
+What is on the Anomalies page:
 
-- **Stav** ukazuje „Normální provoz“, „Anomálie“ (od kdy, skóre) nebo stav detektoru (Nenaučeno, Učení, Sbírám data, Chyba). U anomálie je věta o tom, čeho se odchylka týká.
-- **Skóre anomálie za 30 min** má logaritmickou osu a hranici 1 jako přerušovanou čáru. Úseky s hlášením jsou podbarvené červeně.
-- Pod skóre je **časová osa**: kdy hlásila síť, kdy z-score a kdy opravdu běžela porucha. Skutečná porucha je ze simulátoru a slouží jen k vyhodnocení, detektor ji nevidí.
-- **Naměřeno a odhad sítě:** u každé veličiny naměřená hodnota (plná čára) a odhad sítě, která danou veličinu nevidí (přerušovaná čára).
-- **Co se nejvíc liší** ukazuje podíl veličin na odchylce a popis, například „vibrace jsou vyšší, než odpovídá otáčkám“ nebo „teplota přestala kolísat“. Je to nápověda, kde hledat, ne určení poruchy.
-- **Seznam anomálií** obsahuje začátek, trvání, hlavní veličinu, popis a výsledek. Výsledek je jeden z těchto:
-  - opravdová porucha (se zpožděním),
-  - až po opravě,
-  - doznívání po opravě,
-  - planý poplach.
-- **Srovnání se z-score** ukazuje u obou detektorů:
-  - hlášení podle výsledku,
-  - zachycené poruchy „x z n“: běžící porucha se započítá, až ji detektor zachytí, nebo 60 s po svém konci,
-  - medián zpoždění,
-  - překryté poruchy, které se do úspěšnosti nepočítají.
-- **Ukázat skutečnou poruchu** je přepínač, výchozí stav zapnuto. Vypnutý skryje řádek Porucha, sloupec Výsledek a panel srovnání, třeba když publikum hádá samo.
-- **Nová ukázka** (s potvrzením) vyčistí seznam, srovnání a grafy detektoru. Starý seznam zůstane v `data/anomaly-log-RRRRMMDD-HHMMSS.json`. Naučený model zůstává.
+- **State** shows "Normal operation", "Anomaly" (since when, score) or the state of the detector (Not trained, Training, Collecting data, Error). For an anomaly there is a sentence about what the deviation concerns.
+- **Anomaly score, 30 minutes** has a logarithmic axis and the limit 1 as a dashed line. Periods with an alarm are shaded red.
+- Below the score is a **timeline**: when the detector raised an alarm, when z-score did and when a fault was really running. The actual fault comes from the simulator and serves only for evaluation, the detector does not see it.
+- **Measured and estimated:** for each quantity the measured value (solid line) and the estimate by the detector, which does not see the given quantity (dashed line).
+- **What differs most** shows the share of quantities in the deviation. It is a hint where to look, not an identification of the fault. The sentence describing the deviation, such as "vibration is higher than expected for the speed" or "temperature stopped fluctuating", is in the State panel and in the anomaly list.
+- **Anomaly list** contains the start, duration, main quantity, description and outcome. The outcome is one of these:
+  - real fault (with the delay),
+  - after repair,
+  - lingering after repair,
+  - false alarm.
+- **Comparison with z-score** shows for both detectors:
+  - alarms by outcome,
+  - faults caught "x of n": a running fault counts once the detector catches it, or 60 s after its end,
+  - median delay,
+  - covered faults, which are not counted in the success rate.
+- **Show actual fault** is a switch, on by default. When off, it hides the Fault row, the Outcome column and the comparison panel, for example when the audience is guessing.
+- **New demo** (with a confirmation) clears the list, the comparison and the detector charts. The old list stays in `data/anomaly-log-YYYYMMDD-HHMMSS.json`. The trained model stays.
 
-Seznam anomálií a skutečných poruch je v `data/anomaly-log.json` a přežije restart backendu.
+The list of anomalies and actual faults is in `data/anomaly-log.json` and survives a backend restart.
 
-## Spuštění celé ukázky
+## Starting the whole demo
 
-Instalace (jednou):
+Installation (once):
 
 ```powershell
 cd simulator
@@ -242,28 +246,28 @@ cd ..\ml
 uv sync
 ```
 
-### Jedním příkazem
+### With one command
 
-V kořeni projektu:
+In the project root:
 
 ```powershell
 .\start.ps1
 ```
 
-Skript:
+The script:
 
-1. zkontroluje, že jsou porty 4860, 8100, 3100 a 5180 volné a závislosti nainstalované,
-2. spustí simulátor, službu sítě, backend a web, každý ve vlastním okně s titulkem „AnomalyDetector: …“,
-3. počká, až budou všechny části připravené, a napíše stav detektoru,
-4. otevře v prohlížeči stránky Stroj a Anomálie. Každou kartu jde přetáhnout do vlastního okna.
+1. checks that ports 4860, 8100, 3100 and 5180 are free and the dependencies installed,
+2. starts the simulator, detection service, backend and web, each in its own window titled "AnomalyDetector: …",
+3. waits until all parts are ready and prints the state of the detector,
+4. opens the Machine and Anomalies pages in the browser. Each tab can be dragged into its own window.
 
-Když je některý port obsazený, skript napíše, který program ho drží, a nic nespustí ani neukončí. Prohlížeč neotevře s volbou `.\start.ps1 -NoBrowser`. Zastavení: zavři čtyři okna „AnomalyDetector“.
+If a port is taken, the script says which program holds it, and neither starts nor ends anything. It does not open the browser with the option `.\start.ps1 -NoBrowser`. To stop: close the four "AnomalyDetector" windows.
 
-Kdyby PowerShell skript odmítl spustit kvůli zásadám spouštění, použij `powershell -ExecutionPolicy Bypass -File .\start.ps1`.
+If PowerShell refuses to run the script because of the execution policy, use `powershell -ExecutionPolicy Bypass -File .\start.ps1`.
 
-### Ručně
+### Manually
 
-Každý příkaz ve vlastním okně PowerShellu:
+Each command in its own PowerShell window:
 
 ```powershell
 cd simulator
@@ -285,48 +289,48 @@ cd web
 npm run dev
 ```
 
-Pak otevři http://localhost:5180/#/stroj a http://localhost:5180/#/anomalie ve dvou oknech vedle sebe.
+Then open http://localhost:5180/#/machine and http://localhost:5180/#/anomalies in two windows side by side.
 
-## Scénář předvedení na 5 minut
+## 5-minute demo scenario
 
-**Příprava před publikem (asi 2 minuty):**
+**Preparation before the audience arrives (about 2 minutes):**
 
-1. Spusť všechny čtyři části příkazem `.\start.ps1` (viz Spuštění celé ukázky).
-2. Otevři vedle sebe dvě okna: vlevo **Stroj** (`/#/stroj`), vpravo **Anomálie** (`/#/anomalie`).
-3. Na stránce Anomálie klikni na **Nová ukázka**, aby byl seznam prázdný.
-4. Pokud model ještě není naučený, klikni na stránce Stroj na **Naučit** (asi 1 minutu). Učení se dá ukázat i naživo, viz 0:30.
-5. Na stránce Stroj nastav **žádané otáčky 1500**, klikni na **Nastavit** a pak na **Zapnout**. Pevné otáčky jsou pro ukázku jistější než program provozu, který může stroj zastavit zrovna během poruchy.
-6. V Poruchách zvol **Ručně** a nastav **zrychlení 10000**. Ložisko se tak plně rozvine za 2 minuty místo 14 dní.
+1. Start all four parts with `.\start.ps1` (see Starting the whole demo).
+2. Open two windows side by side: **Machine** (`/#/machine`) on the left, **Anomalies** (`/#/anomalies`) on the right.
+3. On the Anomalies page click **New demo**, so that the list is empty.
+4. If the model is not trained yet, click **Learn** on the Machine page (about 1 minute). Training can also be shown live, see 0:30.
+5. On the Machine page set the **speed setpoint to 1500**, click **Set** and then **Turn on**. A fixed speed is safer for the demo than the operating program, which may stop the machine right during a fault.
+6. In Faults choose **Manual** and set the **speedup to 10000**. Bearing wear then develops fully in 2 minutes instead of 14 days.
 
-| čas | kde | co udělat a říct |
+| time | where | what to do and say |
 | --- | --- | --- |
-| 0:00 | Stroj | Simulátor čerpadla posílá každou sekundu otáčky, tlak, proud, teplotu a 2048 vzorků kmitání. Grafy ukazují posledních 30 minut. |
-| 0:30 | Stroj | **Naučit** (pokud se učí naživo). Vygeneruje se 24 h zdravého provozu a síť se na něm naučí, jak spolu veličiny souvisí. Poruchy jsou během učení zamčené. Trvá asi minutu. |
-| 1:30 | Anomálie | **Normální provoz**, skóre kolem 0,3 hluboko pod hranicí 1. V grafech „Naměřeno a odhad sítě“ odhad sleduje měření. Síť každou veličinu dopočítává z ostatních, tu svoji přitom nevidí. |
-| 2:00 | Stroj | **Opotřebení ložiska**. Za ~45 s skóre přejde hranici. Stav: **Anomálie** a věta „vibrace jsou vyšší, než odpovídá otáčkám“. V grafu RMS se měření vzdálí od odhadu. |
-| 3:00 | Stroj | **Opravit**. Hlášení asi minutu dozní, protože porucha je ještě v okně 60 s. V seznamu: „opravdová porucha: opotřebení ložiska, zpoždění ~45 s“. |
-| 3:30 | Stroj | Počkej na **Normální provoz** na stránce Anomálie, pak **Zamrzlý senzor**. Asi za 15 s: „teplota přestala kolísat“. Na časové ose je vidět, že z-score zamrzlý senzor nepozná. |
-| 4:15 | Stroj | **Opravit**. Pak ukaž **Srovnání se z-score**: kolik poruch zachytila síť a kolik z-score, plané poplachy, zpoždění. |
-| 4:45 | Anomálie | Vypni **Ukázat skutečnou poruchu**. Zmizí skutečnost ze simulátoru, takže stránka vypadá jako u skutečného stroje, kde pravdu předem neznáme. |
+| 0:00 | Machine | Every second the pump simulator sends speed, pressure, current, temperature and 2048 vibration samples. The charts show the last 30 minutes. |
+| 0:30 | Machine | **Learn** (if training live). 24 h of healthy operation are generated and the network learns from them how the quantities relate to each other. Faults are locked during training. It takes about a minute. |
+| 1:30 | Anomalies | **Normal operation**, score around 0.3, deep below the limit 1. In the charts "Measured and estimated" the estimate follows the measurement. The network works out each quantity from the others, without seeing the quantity itself. |
+| 2:00 | Machine | **Bearing wear**. In ~45 s the score crosses the limit. State: **Anomaly** and the sentence "vibration is higher than expected for the speed". In the RMS chart the measurement moves away from the estimate. |
+| 3:00 | Machine | **Repair**. The alarm lingers for about a minute, because the fault is still in the 60 s window. In the list: "real fault: bearing wear, delay ~45 s". |
+| 3:30 | Machine | Wait for **Normal operation** on the Anomalies page, then **Frozen sensor**. After about 15 s: "temperature stopped fluctuating". The timeline shows that z-score does not recognise the frozen sensor. |
+| 4:15 | Machine | **Repair**. Then show the **Comparison with z-score**: how many faults the network caught and how many z-score did, false alarms, delays. |
+| 4:45 | Anomalies | Turn off **Show actual fault**. The truth from the simulator disappears, so the page looks as it would for a real machine, where we do not know the truth in advance. |
 
-Když zbude čas, ukaž **Ucpané sání**: hlášení přijde do pár sekund, s větami „vibrace jsou vyšší, než odpovídá otáčkám“ a „tlak je nižší, než odpovídá otáčkám“. **Špička teploty** se ohlásí za 2 až 3 s.
+If there is time left, show a **Clogged intake**: the alarm comes within a few seconds, with the sentences "vibration is higher than expected for the speed" and "pressure is lower than expected for the speed". A **Sensor spike** is reported in 2 to 3 s.
 
-Tipy:
+Tips:
 
-- Další poruchu vyvolej, až stránka Anomálie ukáže **Normální provoz**. Jinak ji předchozí hlášení překryje a do úspěšnosti se nepočítá.
-- Popis odchylky říká, čím se data liší od naučeného normálu, ne co je porucha.
-- Mezi ukázkami stačí **Nová ukázka**. Starý seznam zůstane uložený v `data/`.
+- Trigger another fault only once the Anomalies page shows **Normal operation**. Otherwise the previous alarm covers it and it is not counted in the success rate.
+- The description of the deviation says how the data differs from the learned normal, not what the fault is.
+- Between demos **New demo** is enough. The old list stays saved in `data/`.
 
-Tento scénář proběhl celý v prohlížeči. Stroj běžel na 1500 ot/min, zrychlení bylo 10000. Výsledky:
+This scenario was run completely in the browser. The machine ran at 1500 rpm, the speedup was 10000. Results:
 
-| porucha | anomálie ohlášena po | popis na stránce | výsledek v seznamu |
+| fault | anomaly reported after | description on the page | outcome in the list |
 | --- | --- | --- | --- |
-| špička teploty | 2 až 3 s | teplota neobvykle skáče | opravdová porucha, zpoždění 2 s |
-| opotřebení ložiska | ~44 s | vibrace jsou vyšší, než odpovídá otáčkám | opravdová porucha, zpoždění 42 s |
-| ucpané sání | 2 až 3 s | vibrace jsou vyšší, než odpovídá otáčkám; tlak je nižší, než odpovídá otáčkám | opravdová porucha, zpoždění 2 s |
-| zamrzlý senzor | ~16 s | teplota přestala kolísat | opravdová porucha, zpoždění 15 s |
+| sensor spike | 2 to 3 s | temperature is jumping unusually | real fault, delay 2 s |
+| bearing wear | ~44 s | vibration is higher than expected for the speed | real fault, delay 42 s |
+| clogged intake | 2 to 3 s | vibration is higher than expected for the speed; pressure is lower than expected for the speed | real fault, delay 2 s |
+| frozen sensor | ~16 s | temperature stopped fluctuating | real fault, delay 15 s |
 
-Srovnání:
+Comparison:
 
-- **síť:** 4 hlášení, 4 opravdové poruchy, 0 planých, zachyceno 4 z 4,
-- **z-score:** 1 hlášení (planý poplach při rozjezdu stroje), zachyceno 0 z 3, 1 porucha překrytá.
+- **detector:** 4 alarms, 4 real faults, 0 false, 4 of 4 caught,
+- **z-score:** 1 alarm (a false alarm during the machine run-up), 0 of 3 caught, 1 fault covered.

@@ -1,23 +1,23 @@
-// Poruchy: typ, síla, rozvoj a režim „náhodně“.
+// Faults: type, severity, development and the "random" mode.
 
 export const FaultMode = { NONE: 0, MANUAL: 1, RANDOM: 2 };
 export const FaultType = { NONE: 0, SPIKE: 1, BEARING: 2, CLOG: 3, FROZEN: 4 };
 
 export const FAULT_NAMES = {
-  [FaultType.NONE]: 'žádná',
-  [FaultType.SPIKE]: 'špička',
-  [FaultType.BEARING]: 'ložisko',
-  [FaultType.CLOG]: 'ucpané sání',
-  [FaultType.FROZEN]: 'zamrzlý senzor',
+  [FaultType.NONE]: 'none',
+  [FaultType.SPIKE]: 'sensor spike',
+  [FaultType.BEARING]: 'bearing wear',
+  [FaultType.CLOG]: 'clogged intake',
+  [FaultType.FROZEN]: 'frozen sensor',
 };
 
 const DAY = 86400;
-// za jak dlouho se porucha plně rozvine při zrychlení 1 (v sekundách)
+// how long a fault takes to develop fully at speedup 1 (in seconds)
 const DEVELOP_SECONDS = {
   [FaultType.BEARING]: 14 * DAY,
   [FaultType.CLOG]: 2 * 3600,
 };
-// v režimu „náhodně“ se ložisko a sání rozvinou během první minuty
+// in the "random" mode, bearing wear and clogged intake develop during the first minute
 const RANDOM_DEVELOP_SECONDS = 60;
 
 export class FaultController {
@@ -26,16 +26,16 @@ export class FaultController {
     this.rng = rng;
     this.mode = FaultMode.NONE;
     this.type = FaultType.NONE;
-    this.severity = 100; // síla poruchy v %
-    this.speedup = 1; // zrychlení rozvoje poruchy
+    this.severity = 100; // fault severity in %
+    this.speedup = 1; // speedup of the fault development
     this.active = false;
-    this.progress = 0; // rozvoj 0 až 1
-    this.spikeRemaining = 0; // kolik sekund ještě trvá špička
-    this.randomTimer = 0; // odpočet do konce přestávky / poruchy v režimu „náhodně“
-    this.fixedRandomSeverity = null; // jen generátor pro test: pevná síla v režimu „náhodně“ (jinak 50 až 100 %)
+    this.progress = 0; // development, 0 to 1
+    this.spikeRemaining = 0; // how many seconds of the spike remain
+    this.randomTimer = 0; // countdown to the end of the pause / fault in the "random" mode
+    this.fixedRandomSeverity = null; // only for the test data generator: fixed severity in the "random" mode (otherwise 50 to 100 %)
   }
 
-  /** Jak moc je porucha rozvinutá, v % (rozvoj × síla). */
+  /** How far the fault has developed, in % (development × severity). */
   get level() {
     return this.active ? this.progress * this.severity : 0;
   }
@@ -47,15 +47,15 @@ export class FaultController {
     if (mode === FaultMode.RANDOM) this.randomTimer = this.#randomPause();
   }
 
-  /** Volá se jen v režimu „ručně“ (kontroluje PumpModel.write). */
+  /** Called only in the "manual" mode (checked by PumpModel.write). */
   setType(type) {
     this.#repair();
     if (type !== FaultType.NONE) this.#start(type);
   }
 
-  /** Posun o jednu sekundu: rozvoj poruchy a plánování v režimu „náhodně“. */
+  /** One second forward: fault development and scheduling in the "random" mode. */
   step() {
-    // špička skončila -> sama se vypne
+    // the spike is over -> it turns itself off
     if (this.active && this.type === FaultType.SPIKE && this.spikeRemaining <= 0) {
       this.#repair();
       if (this.mode === FaultMode.RANDOM) this.randomTimer = this.#randomPause();
@@ -73,12 +73,12 @@ export class FaultController {
       }
       if (this.randomTimer <= 0) {
         if (this.active) {
-          // porucha skončila (oprava) -> přestávka
+          // the fault is over (repair) -> pause
           this.#repair();
           this.randomTimer = this.#randomPause();
         } else {
-          // přestávka skončila -> nová náhodná porucha
-          // náhodná síla se vylosuje vždy, aby pevná síla nezměnila pořadí a časy poruch
+          // the pause is over -> a new random fault
+          // the random severity is always drawn, so that a fixed severity does not change the order and times of faults
           const randomSeverity = Math.round(this.rng.uniform(50, 100));
           this.severity = this.fixedRandomSeverity ?? randomSeverity;
           this.#start(this.rng.int(1, 4));
@@ -89,8 +89,8 @@ export class FaultController {
   }
 
   /**
-   * Projevy poruchy pro model stroje.
-   * Vrací sílu jednotlivých projevů 0 až 1 a zvýšení měřené teploty u špičky.
+   * Effects of the fault for the machine model.
+   * Returns the strength of each effect, 0 to 1, and the rise of the measured temperature during a spike.
    */
   effects() {
     const amount = this.level / 100;
@@ -101,7 +101,7 @@ export class FaultController {
     if (this.type === FaultType.FROZEN) fx.frozen = amount > 0;
     if (this.type === FaultType.SPIKE && this.spikeRemaining > 0) {
       fx.spikeDegrees = 30 * amount;
-      this.spikeRemaining--; // každá sekunda měření špičky ubere z její délky
+      this.spikeRemaining--; // each measured second of the spike shortens what is left of it
     }
     return fx;
   }
@@ -109,12 +109,12 @@ export class FaultController {
   #start(type) {
     this.type = type;
     this.active = true;
-    // špička a zamrzlý senzor jsou tu hned, ložisko a sání se rozvíjejí
+    // the spike and the frozen sensor appear at once, bearing wear and clogged intake develop
     this.progress = DEVELOP_SECONDS[type] ? 0 : 1;
     if (type === FaultType.SPIKE) this.spikeRemaining = this.rng.int(2, 3);
   }
 
-  /** Vypnutí poruchy = opravený stroj. */
+  /** Turning the fault off = a repaired machine. */
   #repair() {
     this.type = FaultType.NONE;
     this.active = false;

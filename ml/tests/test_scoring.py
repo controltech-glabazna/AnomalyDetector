@@ -1,4 +1,4 @@
-"""Zakrývání, režim provozu a poměry k hranicím."""
+"""Masking, operating regime and ratios to the limits."""
 
 import numpy as np
 import torch
@@ -15,7 +15,7 @@ def test_masking_hides_one_whole_quantity_except_start_of_temperature():
     for q in range(5):
         hidden = np.where(MASKS[q])[0]
         if q == T:
-            # teplota: prvních 15 s zůstane vidět
+            # temperature: the first 15 s stay visible
             assert hidden.min() == q * WINDOW + TEMPERATURE_VISIBLE_SECONDS
             assert len(hidden) == WINDOW - TEMPERATURE_VISIBLE_SECONDS
         else:
@@ -28,9 +28,9 @@ def test_masked_input_zeros_hidden_values_and_says_what_is_hidden():
     x, mask = masked_input(values, torch.tensor([1, 3]))
     assert x.shape == (2, 305)
     assert torch.all(x[0, 60:120] == 0) and torch.all(x[0, :60] == 1)
-    assert x[0, 300:].tolist() == [0, 1, 0, 0, 0]  # zakrytý tlak
-    assert x[1, 300:].tolist() == [0, 0, 0, 1, 0]  # zakrytá teplota
-    assert torch.all(x[1, 180:195] == 1)  # začátek teploty vidět
+    assert x[0, 300:].tolist() == [0, 1, 0, 0, 0]  # hidden pressure
+    assert x[1, 300:].tolist() == [0, 0, 0, 1, 0]  # hidden temperature
+    assert torch.all(x[1, 180:195] == 1)  # start of temperature visible
 
 
 def series(speed):
@@ -52,8 +52,8 @@ def test_volatility_ratio_is_one_at_band_edge():
     vols = np.array([[-5.0, -1.0, -3.0, -5.0 - np.log(4), -1.0 + np.log(2)]])
     r = volatility_ratio(vols, band)[0]
     assert np.allclose(r[:2], 1.0)
-    assert r[2] < 1  # uvnitř rozpětí
-    assert np.isclose(r[3], 4.0)  # 4× menší kolísání než nejmenší zdravé (zamrzlý snímač)
+    assert r[2] < 1  # inside the range
+    assert np.isclose(r[3], 4.0)  # 4× smaller fluctuation than the smallest healthy one (frozen sensor)
     assert np.isclose(r[4], 2.0)
 
 

@@ -1,4 +1,4 @@
-// Test programu provozu: za 8 hodin obsahuje všechno, co je normální.
+// Operating program test: 8 hours contain everything that is normal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PumpModel } from '../src/model/pump.js';
@@ -15,16 +15,16 @@ function record(seed, hours = 8) {
 }
 
 for (const seed of [1, 2, 3]) {
-  test(`program (seed ${seed}) obsahuje všechny režimy provozu`, () => {
+  test(`program (seed ${seed}) contains all operating regimes`, () => {
     const rows = record(seed);
     const runningRows = rows.filter((r) => r.running);
     const speeds = runningRows.map((r) => r.setpoint);
 
-    // rozsah otáček od nízkých po 1800
-    assert.ok(Math.min(...speeds) < 500, `nejnižší ${Math.min(...speeds)}`);
-    assert.ok(Math.max(...speeds) > 1650, `nejvyšší ${Math.max(...speeds)}`);
+    // speed range from low up to 1800
+    assert.ok(Math.min(...speeds) < 500, `lowest ${Math.min(...speeds)}`);
+    assert.ok(Math.max(...speeds) > 1650, `highest ${Math.max(...speeds)}`);
 
-    // zastavení: dlouhá (vychladnutí) a rozjezdy
+    // stops: long ones (cool-down) and run-ups
     const stops = [];
     let stopStart = null;
     const starts = [];
@@ -35,10 +35,10 @@ for (const seed of [1, 2, 3]) {
         if (stopStart !== null) stops.push(t - stopStart);
       }
     }
-    assert.ok(stops.some((s) => s >= 20 * 60), 'aspoň jedno zastavení s vychladnutím');
-    assert.ok(starts.some((temp) => temp < 27), 'aspoň jeden studený start');
+    assert.ok(stops.some((s) => s >= 20 * 60), 'at least one stop with a cool-down');
+    assert.ok(starts.some((temp) => temp < 27), 'at least one cold start');
 
-    // rychlé změny (skok > 200 ot/min za sekundu) a pomalé rampy (malé plynulé změny)
+    // fast changes (jump > 200 rpm per second) and slow ramps (small smooth changes)
     let steps = 0;
     let rampSeconds = 0;
     for (let t = 1; t < rows.length; t++) {
@@ -47,10 +47,10 @@ for (const seed of [1, 2, 3]) {
       if (delta > 200) steps++;
       if (delta > 0 && delta < 5) rampSeconds++;
     }
-    assert.ok(steps >= 5, `skokových změn ${steps}`);
-    assert.ok(rampSeconds >= 30 * 60, `sekund v pomalé rampě ${rampSeconds}`);
+    assert.ok(steps >= 5, `step changes ${steps}`);
+    assert.ok(rampSeconds >= 30 * 60, `seconds in a slow ramp ${rampSeconds}`);
 
-    // dlouhý běh na 1800 ot/min (aspoň 25 min), teplota se ustálí kolem 88 °C
+    // long run at 1800 rpm (at least 25 min), the temperature settles around 88 °C
     let longest = 0;
     let streak = 0;
     let hottest = 0;
@@ -59,12 +59,12 @@ for (const seed of [1, 2, 3]) {
       longest = Math.max(longest, streak);
       if (streak >= 25 * 60) hottest = Math.max(hottest, r.temperature);
     }
-    assert.ok(longest >= 25 * 60, `nejdelší běh na 1800 ot/min ${(longest / 60).toFixed(1)} min`);
-    assert.ok(hottest > 86, `ustálená teplota ${hottest.toFixed(1)} °C`);
+    assert.ok(longest >= 25 * 60, `longest run at 1800 rpm ${(longest / 60).toFixed(1)} min`);
+    assert.ok(hottest > 86, `settled temperature ${hottest.toFixed(1)} °C`);
   });
 }
 
-test('zapnutí programu za běhu stroje plynule naváže, nezastaví ho', () => {
+test('turning the program on while the machine runs takes over smoothly and does not stop it', () => {
   for (const seed of [1, 2, 3, 4, 5]) {
     const model = new PumpModel({ seed });
     model.write('SpeedSetpoint', 1000);
@@ -72,25 +72,25 @@ test('zapnutí programu za běhu stroje plynule naváže, nezastaví ho', () => 
     for (let t = 0; t < 10 * 60; t++) model.step();
     model.write('ProgramActive', true);
 
-    // první minutu drží současné otáčky
+    // holds the current speed for the first minute
     for (let t = 0; t < 60; t++) {
       model.step();
-      assert.equal(model.running, true, `seed ${seed}: stroj běží`);
-      assert.equal(model.speedSetpoint, 1000, `seed ${seed}: otáčky beze skoku`);
+      assert.equal(model.running, true, `seed ${seed}: the machine is running`);
+      assert.equal(model.speedSetpoint, 1000, `seed ${seed}: speed without a jump`);
     }
-    // nejkratší plánovaný běh je 45 min, do té doby se stroj nezastaví, ale program už mění otáčky
+    // the shortest planned run is 45 min; until then the machine does not stop, but the program already changes the speed
     let changed = false;
     for (let t = 60; t < 44 * 60; t++) {
       model.step();
-      assert.equal(model.running, true, `seed ${seed}: stroj se nezastavil v ${t} s`);
+      assert.equal(model.running, true, `seed ${seed}: the machine did not stop at ${t} s`);
       if (model.speedSetpoint !== 1000) changed = true;
     }
-    assert.ok(changed, `seed ${seed}: program po navázání mění otáčky`);
+    assert.ok(changed, `seed ${seed}: the program changes the speed after taking over`);
     assert.equal(model.programActive, true);
   }
 });
 
-test('stejný seed dá stejný program, jiný seed jiný', () => {
+test('the same seed gives the same program, a different seed a different one', () => {
   const a = record(7, 1).map((r) => r.setpoint);
   const b = record(7, 1).map((r) => r.setpoint);
   const c = record(8, 1).map((r) => r.setpoint);

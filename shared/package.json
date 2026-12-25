@@ -2,5 +2,5 @@
   "name": "anomaly-detector-shared",
   "private": true,
   "type": "module",
-  "description": "Kód sdílený simulátorem a backendem"
+  "description": "Code shared by the simulator and the backend"
 }

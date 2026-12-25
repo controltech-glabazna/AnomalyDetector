@@ -1,11 +1,11 @@
-// Testy poruch: každá porucha má svůj popsaný projev.
+// Fault tests: each fault has its described effect.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PumpModel } from '../src/model/pump.js';
 import { FaultMode, FaultType } from '../src/model/faults.js';
 import { runFor, steadyMachine, average } from './helpers.js';
 
-/** Zahřátý stroj na 1500 ot/min v režimu „ručně“, síla 100 %. */
+/** A warm machine at 1500 rpm in the "manual" mode, severity 100 %. */
 function warmMachine(speedup = 10000) {
   const model = steadyMachine(1500);
   model.write('FaultMode', FaultMode.MANUAL);
@@ -14,7 +14,7 @@ function warmMachine(speedup = 10000) {
   return model;
 }
 
-test('FaultType jde zapsat jen v režimu ručně', () => {
+test('FaultType can be written only in manual mode', () => {
   const model = new PumpModel();
   assert.equal(model.write('FaultType', FaultType.BEARING), 'invalid_state');
   model.write('FaultMode', FaultMode.RANDOM);
@@ -24,7 +24,7 @@ test('FaultType jde zapsat jen v režimu ručně', () => {
   assert.equal(model.write('FaultType', 5), 'out_of_range');
 });
 
-test('režim žádné poruchu vypne', () => {
+test('mode none turns the fault off', () => {
   const model = warmMachine();
   model.write('FaultType', FaultType.CLOG);
   runFor(model, 5);
@@ -34,7 +34,7 @@ test('režim žádné poruchu vypne', () => {
   assert.equal(model.read().Simulation.FaultLevel, 0);
 });
 
-test('špička: teplota vyskočí o ~30 °C na 2–3 s a porucha se sama vypne', () => {
+test('sensor spike: temperature jumps by ~30 °C for 2–3 s and the fault turns itself off', () => {
   const model = warmMachine();
   const before = model.temperature;
   model.write('FaultType', FaultType.SPIKE);
@@ -44,53 +44,53 @@ test('špička: teplota vyskočí o ~30 °C na 2–3 s a porucha se sama vypne',
     jumps.push(model.measured.temperature - model.temperature);
   }
   const spikeSeconds = jumps.filter((d) => d > 25).length;
-  assert.ok(spikeSeconds >= 2 && spikeSeconds <= 3, `špička trvala ${spikeSeconds} s`);
+  assert.ok(spikeSeconds >= 2 && spikeSeconds <= 3, `the spike lasted ${spikeSeconds} s`);
   assert.ok(Math.max(...jumps) < 31);
-  assert.ok(Math.abs(model.temperature - before) < 0.5, 'skutečná teplota se nezměnila');
+  assert.ok(Math.abs(model.temperature - before) < 0.5, 'the actual temperature did not change');
   assert.equal(model.faults.active, false);
   assert.equal(model.faults.type, FaultType.NONE);
 });
 
-test('ložisko: rázy a vyšší RMS, později teplota (až +25 °C) a trochu proud', () => {
+test('bearing wear: impacts and higher RMS, later temperature (up to +25 °C) and slightly higher current', () => {
   const healthy = average(warmMachine());
   const model = warmMachine();
   model.write('FaultType', FaultType.BEARING);
-  runFor(model, 130); // plný rozvoj za 14 dní / 10000 ≈ 121 s
+  runFor(model, 130); // full development in 14 days / 10000 ≈ 121 s
   assert.equal(model.faults.level, 100);
   const early = average(model);
   assert.ok(early.rms > 1.5 * healthy.rms, `RMS ${healthy.rms.toFixed(2)} -> ${early.rms.toFixed(2)}`);
-  assert.ok(early.peak / early.rms > (healthy.peak / healthy.rms) * 1.2, 'rázy zvýší poměr špička/RMS');
-  assert.ok(early.temperature - healthy.temperature < 15, 'teplota zatím jen začíná růst');
+  assert.ok(early.peak / early.rms > (healthy.peak / healthy.rms) * 1.2, 'impacts raise the peak/RMS ratio');
+  assert.ok(early.temperature - healthy.temperature < 15, 'the temperature is only starting to rise');
 
   runFor(model, 30 * 60);
   const late = average(model);
   const tempRise = late.temperature - healthy.temperature;
-  assert.ok(tempRise > 20 && tempRise < 27, `teplota +${tempRise.toFixed(1)} °C`);
+  assert.ok(tempRise > 20 && tempRise < 27, `temperature +${tempRise.toFixed(1)} °C`);
   const currentRise = late.current - healthy.current;
-  assert.ok(currentRise > 0.5 && currentRise < 2, `proud +${currentRise.toFixed(2)} A`);
+  assert.ok(currentRise > 0.5 && currentRise < 2, `current +${currentRise.toFixed(2)} A`);
 });
 
-test('ložisko se při zrychlení 1 rozvíjí 14 dní', () => {
+test('at speedup 1, bearing wear develops over 14 days', () => {
   const model = warmMachine(1);
   model.write('FaultType', FaultType.BEARING);
   runFor(model, 86400);
-  assert.ok(Math.abs(model.faults.level - 100 / 14) < 0.1, `za 1 den ${model.faults.level.toFixed(2)} %`);
+  assert.ok(Math.abs(model.faults.level - 100 / 14) < 0.1, `after 1 day ${model.faults.level.toFixed(2)} %`);
 });
 
-test('ucpané sání: tlak −50 %, menší proud, šum v kmitání, otáčky beze změny', () => {
+test('clogged intake: pressure −50 %, lower current, noise in vibration, speed unchanged', () => {
   const healthy = average(warmMachine());
   const model = warmMachine();
   model.write('FaultType', FaultType.CLOG);
-  runFor(model, 30); // 2 h / 10000 = 0,72 s
+  runFor(model, 30); // 2 h / 10000 = 0.72 s
   const clogged = average(model);
   const pressureRatio = clogged.pressure / healthy.pressure;
-  assert.ok(pressureRatio > 0.45 && pressureRatio < 0.55, `tlak ${(pressureRatio * 100).toFixed(0)} %`);
-  assert.ok(clogged.current < healthy.current - 1, 'proud klesl');
-  assert.ok(clogged.rms > 1.15 * healthy.rms, 'víc šumu v kmitání');
-  assert.ok(Math.abs(clogged.speed - healthy.speed) < 3, 'otáčky beze změny');
+  assert.ok(pressureRatio > 0.45 && pressureRatio < 0.55, `pressure ${(pressureRatio * 100).toFixed(0)} %`);
+  assert.ok(clogged.current < healthy.current - 1, 'the current dropped');
+  assert.ok(clogged.rms > 1.15 * healthy.rms, 'more noise in the vibration');
+  assert.ok(Math.abs(clogged.speed - healthy.speed) < 3, 'speed unchanged');
 });
 
-test('ucpané sání se při zrychlení 1 rozvíjí 2 hodiny', () => {
+test('at speedup 1, a clogged intake develops over 2 hours', () => {
   const model = warmMachine(1);
   model.write('FaultType', FaultType.CLOG);
   runFor(model, 3600);
@@ -99,35 +99,35 @@ test('ucpané sání se při zrychlení 1 rozvíjí 2 hodiny', () => {
   assert.equal(model.faults.level, 100);
 });
 
-test('zamrzlý senzor: teplota drží přesně poslední hodnotu, po opravě znovu měří', () => {
+test('frozen sensor: temperature holds exactly the last value, measures again after repair', () => {
   const model = warmMachine();
   model.step();
   const last = model.measured.temperature;
   model.write('FaultType', FaultType.FROZEN);
-  model.write('Running', false); // stroj chladne, senzor to neukáže
+  model.write('Running', false); // the machine cools down, the sensor does not show it
   for (let i = 0; i < 300; i++) {
     model.step();
     assert.equal(model.measured.temperature, last);
   }
-  assert.ok(model.temperature < last - 10, 'skutečná teplota mezitím klesla');
+  assert.ok(model.temperature < last - 10, 'the actual temperature dropped in the meantime');
   model.write('FaultType', FaultType.NONE);
   model.step();
   assert.ok(Math.abs(model.measured.temperature - model.temperature) < 0.3);
 });
 
-test('po opravě ložiska se teplota vrací postupně', () => {
+test('after a bearing repair the temperature returns gradually', () => {
   const model = warmMachine();
   model.write('FaultType', FaultType.BEARING);
   runFor(model, 30 * 60);
   const hot = model.temperature;
   model.write('FaultType', FaultType.NONE);
   model.step();
-  assert.ok(hot - model.temperature < 0.2, 'žádný skok dolů');
+  assert.ok(hot - model.temperature < 0.2, 'no jump down');
   runFor(model, 20 * 60);
-  assert.ok(model.temperature < hot - 15, 'po 20 min výrazně chladnější');
+  assert.ok(model.temperature < hot - 15, 'clearly cooler after 20 min');
 });
 
-test('režim náhodně: přestávky 3–10 min, porucha 2–10 min, síla 50–100 %, rozvoj do minuty', () => {
+test('random mode: pauses 3–10 min, fault 2–10 min, severity 50–100 %, development within a minute', () => {
   const model = steadyMachine(1500, { seed: 11, seconds: 60 });
   model.write('FaultMode', FaultMode.RANDOM);
   const events = []; // {start, end, type, severity, reachedFullAt}
@@ -151,19 +151,19 @@ test('režim náhodně: přestávky 3–10 min, porucha 2–10 min, síla 50–1
       lastEnd = t;
     }
   }
-  assert.ok(events.length >= 20, `počet poruch ${events.length}`);
-  for (const type of [1, 2, 3, 4]) assert.ok(events.some((e) => e.type === type), `typ ${type} se objevil`);
-  for (const p of pauses) assert.ok(p >= 3 * 60 && p <= 10 * 60 + 1, `přestávka ${p} s`);
+  assert.ok(events.length >= 20, `number of faults ${events.length}`);
+  for (const type of [1, 2, 3, 4]) assert.ok(events.some((e) => e.type === type), `type ${type} appeared`);
+  for (const p of pauses) assert.ok(p >= 3 * 60 && p <= 10 * 60 + 1, `pause ${p} s`);
   for (const e of events) {
     const duration = e.end - e.start;
     assert.ok(e.severity >= 50 && e.severity <= 100);
     if (e.type === FaultType.SPIKE) {
-      assert.ok(duration >= 2 && duration <= 3, `špička ${duration} s`);
+      assert.ok(duration >= 2 && duration <= 3, `spike ${duration} s`);
     } else {
-      assert.ok(duration >= 2 * 60 && duration <= 10 * 60 + 1, `porucha ${duration} s`);
+      assert.ok(duration >= 2 * 60 && duration <= 10 * 60 + 1, `fault ${duration} s`);
     }
     if (e.type === FaultType.BEARING || e.type === FaultType.CLOG) {
-      assert.ok(e.reachedFullAt - e.start <= 60, `rozvoj ${e.reachedFullAt - e.start} s`);
+      assert.ok(e.reachedFullAt - e.start <= 60, `development ${e.reachedFullAt - e.start} s`);
     }
   }
 });

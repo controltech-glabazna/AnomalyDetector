@@ -1,7 +1,7 @@
 <script setup>
-// Srovnání sítě a z-score od začátku ukázky (počítá backend ze seznamu v data/).
-// Porucha, která ještě běží a detektor ji nehlásí, se do „x z n“ započítá až 60 s po jejím konci.
-// Porucha, která začala během už běžícího hlášení, je překrytá a do úspěšnosti se nepočítá.
+// Comparison of the detector with z-score since the start of the demo (computed by the backend from the list in data/).
+// A fault that is still running and not reported enters "x of n" only 60 s after its end.
+// A fault that started during a running alarm is covered and not counted in the success rate.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatTime } from '../charts/helpers.js';
@@ -11,25 +11,25 @@ const stats = computed(() => state.anomalyLog?.stats ?? null);
 const startedAt = computed(() => state.anomalyLog?.startedAt ?? null);
 
 const rows = [
-  { label: 'hlášení celkem', value: (s) => s.alarms },
-  { label: 'opravdová porucha', value: (s) => s.fault, cls: 'ok' },
-  { label: 'až po opravě', value: (s) => s.afterRepair },
-  { label: 'doznívání po opravě', value: (s) => s.lingering },
-  { label: 'planý poplach', value: (s) => s.false, cls: 'bad' },
-  { label: 'zachycené poruchy', value: (s) => `${s.detected} z ${s.faultsCounted}`, strong: true },
-  { label: 'medián zpoždění', value: (s) => (s.medianDelayMs == null ? '–' : `${Math.round(s.medianDelayMs / 1000)} s`) },
-  { label: 'překryté poruchy (nepočítají se)', value: (s) => s.covered },
+  { label: 'alarms in total', value: (s) => s.alarms },
+  { label: 'real fault', value: (s) => s.fault, cls: 'ok' },
+  { label: 'after repair', value: (s) => s.afterRepair },
+  { label: 'lingering after repair', value: (s) => s.lingering },
+  { label: 'false alarm', value: (s) => s.false, cls: 'bad' },
+  { label: 'faults caught', value: (s) => `${s.detected} of ${s.faultsCounted}`, strong: true },
+  { label: 'median delay', value: (s) => (s.medianDelayMs == null ? '–' : `${Math.round(s.medianDelayMs / 1000)} s`) },
+  { label: 'covered faults (not counted)', value: (s) => s.covered },
 ];
 </script>
 
 <template>
   <section class="panel">
-    <h2>Srovnání se z-score</h2>
+    <h2>Comparison with z-score</h2>
     <table v-if="stats">
       <thead>
         <tr>
           <th></th>
-          <th>Síť</th>
+          <th>Detector</th>
           <th>Z-score</th>
         </tr>
       </thead>
@@ -41,7 +41,7 @@ const rows = [
         </tr>
       </tbody>
     </table>
-    <p class="muted note">Od {{ formatTime(startedAt) }}. Běžící porucha se počítá po zachycení nebo 60 s po konci.</p>
+    <p class="muted note">Since {{ formatTime(startedAt) }}. A running fault counts once caught, or 60 s after its end.</p>
   </section>
 </template>
 

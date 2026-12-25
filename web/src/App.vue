@@ -1,22 +1,22 @@
 <script setup>
-// Rám aplikace: hlavička se záložkami Stroj / Anomálie, stav spojení a upozornění, když data nejsou aktuální.
-// Stránka se vybírá podle adresy za # (/#/stroj, /#/anomalie), takže každou jde otevřít v jiném okně.
+// App frame: header with the Machine / Anomalies tabs, connection status and a warning when data is out of date.
+// The page is chosen by the address after # (/#/machine, /#/anomalies), so each can be opened in its own window.
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { useMachine } from './composables/useMachine.js';
 import { formatTime } from './charts/helpers.js';
 import MachinePage from './pages/MachinePage.vue';
 import AnomalyPage from './pages/AnomalyPage.vue';
 
-const PAGES = { stroj: { title: 'Stroj', component: MachinePage }, anomalie: { title: 'Anomálie', component: AnomalyPage } };
+const PAGES = { machine: { title: 'Machine', component: MachinePage }, anomalies: { title: 'Anomalies', component: AnomalyPage } };
 
 function pageFromHash() {
   const key = location.hash.replace(/^#\/?/, '');
-  return PAGES[key] ? key : 'stroj';
+  return PAGES[key] ? key : 'machine';
 }
 const page = ref(pageFromHash());
 const onHash = () => {
   page.value = pageFromHash();
-  document.title = `${PAGES[page.value].title} · čerpadlo`;
+  document.title = `${PAGES[page.value].title} · pump`;
 };
 window.addEventListener('hashchange', onHash);
 onHash();
@@ -26,9 +26,9 @@ const { state, staleReason, isLive } = useMachine();
 const lastTime = computed(() => state.lastRecord?.t ?? null);
 const staleText = computed(() => {
   if (!staleReason.value) return '';
-  if (!lastTime.value) return `${staleReason.value}. Zatím nepřišla žádná data.`;
+  if (!lastTime.value) return `${staleReason.value}. No data has arrived yet.`;
   const ago = Math.max(0, Math.round((state.now - lastTime.value) / 1000));
-  return `${staleReason.value}. Data nejsou aktuální, poslední ${formatTime(lastTime.value)} (před ${ago} s).`;
+  return `${staleReason.value}. Data is out of date, last received at ${formatTime(lastTime.value)} (${ago} s ago).`;
 });
 </script>
 
@@ -36,8 +36,8 @@ const staleText = computed(() => {
   <div class="page" :class="{ stale: !isLive }">
     <header class="header">
       <div class="title">
-        <h1>Čerpadlo</h1>
-        <nav class="tabs" aria-label="Stránky">
+        <h1>Pump</h1>
+        <nav class="tabs" aria-label="Pages">
           <a v-for="(p, key) in PAGES" :key="key" :href="`#/${key}`" :class="{ active: page === key }" :aria-current="page === key ? 'page' : undefined">
             {{ p.title }}
           </a>
@@ -45,7 +45,7 @@ const staleText = computed(() => {
       </div>
       <div class="connection" :class="isLive ? 'live' : 'down'" role="status">
         <span class="dot" aria-hidden="true"></span>
-        {{ isLive ? 'Živá data' : 'Data nejsou aktuální' }}
+        {{ isLive ? 'Live data' : 'Data out of date' }}
       </div>
       <div class="clock">{{ formatTime(lastTime) }}</div>
     </header>

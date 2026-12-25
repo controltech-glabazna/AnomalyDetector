@@ -1,28 +1,28 @@
-"""Test naučeného modelu na jiných seedech než učení (101).
+"""Test of the trained model on seeds other than the training one (101).
 
-    uv run python -m anomaly.evaluate              # závěrečný test: seedy 606, 707, 808
-    uv run python -m anomaly.evaluate --set dev    # vývojová data pro ladění: 501, 502, 505
-    uv run python -m anomaly.evaluate --set first  # sady z první verze: 202, 303, 404
-    uv run python -m anomaly.evaluate --model model_first   # jiný uložený model (složka v data/)
+    uv run python -m anomaly.evaluate              # final test: seeds 606, 707, 808
+    uv run python -m anomaly.evaluate --set dev    # development data for tuning: 501, 502, 505
+    uv run python -m anomaly.evaluate --set first  # sets from the first version: 202, 303, 404
+    uv run python -m anomaly.evaluate --model model_first   # another saved model (a folder in data/)
 
-Každá sada má tři části po 8 hodinách:
-- zdravý provoz -> plané poplachy za hodinu (hlavní číslo),
-- náhodné poruchy se silou 50 až 100 %,
-- stejný režim poruch, ale vždy na plnou sílu 100 %.
+Each set has three parts of 8 hours:
+- healthy operation -> false alarms per hour (the main number),
+- random faults with a severity of 50 to 100 %,
+- the same fault mode, but always at full severity, 100 %.
 
-Síť dostává jen pět veličin. Sloupce fault_type a fault_level se použijí
-výhradně k vyhodnocení (kdy porucha opravdu běžela).
+The detector gets only the five quantities. The columns fault_type and fault_level are used
+only for evaluation (when a fault was really running).
 
-Pravidla vyhodnocení:
-- porucha je zachycená BĚHEM PORUCHY, když hlášení začne mezi jejím začátkem a koncem;
-  u špičky (trvá jen 2 až 3 s a zůstává v okně) až 60 s po konci,
-- zvlášť se vykazuje, kolik poruch se ohlásilo až po opravě (do 60 s po konci);
-  to obvykle vyvolá skok hodnot zpět při opravě, ne porucha sama,
-- když hlášení běží už od předchozí poruchy, je porucha „překrytá“,
-- porucha „za běhu“ = stroj většinu doby poruchy běžel (otáčky nad 30 ot/min), jinak „na stojícím stroji“,
-- hlášení, které začne do 15 min po konci poruchy (+60 s), jen doznívá po opravě; není plané,
-- ostatní hlášení jsou planá.
-Hranice se tu nijak neladí, použijí se ty uložené s modelem.
+Evaluation rules:
+- a fault is caught DURING THE FAULT when an alarm starts between its start and end;
+  for a spike (it lasts only 2 to 3 s and stays in the window) up to 60 s after its end,
+- faults reported only after repair (within 60 s after the end) are listed separately;
+  this is usually caused by values jumping back at the repair, not by the fault itself,
+- when an alarm is already running from the previous fault, the fault is "covered",
+- a fault "while running" = the machine ran for most of the fault (speed above 30 rpm), otherwise "while stopped",
+- an alarm that starts within 15 min after the end of a fault (+60 s) only lingers after the repair; it is not false,
+- other alarms are false.
+The limits are not tuned here in any way, the ones saved with the model are used.
 """
 
 from __future__ import annotations
@@ -49,19 +49,19 @@ SETS = {
     "first": {"folder": "evaluation", "seeds": (202, 303, 404)},
 }
 PARTS = [
-    {"key": "healthy", "title": "zdravý provoz", "args": []},
-    {"key": "faults", "title": "poruchy, síla 50–100 %", "args": ["--faults"]},
-    {"key": "faults_full", "title": "poruchy na plnou sílu", "args": ["--faults", "--fault-severity", "100"]},
+    {"key": "healthy", "title": "healthy operation", "args": []},
+    {"key": "faults", "title": "faults, severity 50–100 %", "args": ["--faults"]},
+    {"key": "faults_full", "title": "faults at full severity", "args": ["--faults", "--fault-severity", "100"]},
 ]
-DETECTION_MARGIN = 60  # s po konci poruchy
-LINGER_SECONDS = 15 * 60  # doznívání po opravě
-RUNNING_SPEED = 30  # ot/min
+DETECTION_MARGIN = 60  # s after the end of the fault
+LINGER_SECONDS = 15 * 60  # lingering after repair
+RUNNING_SPEED = 30  # rpm
 SPIKE = 1
-FAULT_NAMES = {1: "špička", 2: "ložisko", 3: "ucpané sání", 4: "zamrzlý senzor"}
+FAULT_NAMES = {1: "sensor spike", 2: "bearing wear", 3: "clogged intake", 4: "frozen sensor"}
 
 
 def generate(folder: Path, key: str, seed: int, args: list[str]) -> Path:
-    """Vygeneruje CSV simulátorem (stejný model jako živý režim). Existující soubor použije znovu."""
+    """Generates a CSV with the simulator (the same model as live mode). An existing file is reused."""
     out = folder / f"{key}_seed{seed}.csv"
     if not out.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -71,8 +71,8 @@ def generate(folder: Path, key: str, seed: int, args: list[str]) -> Path:
 
 
 def run_detectors(columns: dict[str, np.ndarray], trained: storage.TrainedModel) -> dict[str, np.ndarray]:
-    """Pro každou sekundu: platí hlášení sítě / z-score? (první hlášení možné v 60. sekundě)."""
-    values = data.only_quantities(columns)  # do detektorů jen 5 veličin
+    """For each second: is the alarm of the detector / z-score on? (the first alarm is possible at second 60)."""
+    values = data.only_quantities(columns)  # only the 5 quantities go to the detectors
     n = len(values["speed"])
     result = analyze(trained.model, trained.normalizer, trained.config, trained.thresholds, values)
 
@@ -83,7 +83,7 @@ def run_detectors(columns: dict[str, np.ndarray], trained: storage.TrainedModel)
 
     z = np.zeros(n, dtype=bool)
     zdet = ZScoreDetector()
-    zdet.prime({name: values[name][: WINDOW - 1].tolist() for name in QUANTITIES})  # jako naživo
+    zdet.prime({name: values[name][: WINDOW - 1].tolist() for name in QUANTITIES})  # same as live
     for i in range(WINDOW - 1, n):
         z[i] = zdet.update({name: float(values[name][i]) for name in QUANTITIES})["alarm"]
 
@@ -93,7 +93,7 @@ def run_detectors(columns: dict[str, np.ndarray], trained: storage.TrainedModel)
 
 
 def intervals(mask: np.ndarray) -> list[tuple[int, int]]:
-    """Souvislé úseky True -> list (začátek, konec) včetně."""
+    """Continuous runs of True -> list of (start, end), both included."""
     padded = np.concatenate([[False], mask, [False]]).astype(np.int8)
     edges = np.diff(padded)
     starts = np.where(edges == 1)[0]
@@ -121,10 +121,10 @@ def fault_events(columns: dict[str, np.ndarray]) -> list[Fault]:
 @dataclass
 class FaultResult:
     total: int = 0
-    during: int = 0  # zachyceno během poruchy
-    after_repair: int = 0  # ohlášeno až po opravě
-    covered: int = 0  # hlášení běželo už od předchozí poruchy
-    delays: list[int] = field(default_factory=list)  # zpoždění zachycených během poruchy
+    during: int = 0  # caught during the fault
+    after_repair: int = 0  # reported only after repair
+    covered: int = 0  # the alarm was already running from the previous fault
+    delays: list[int] = field(default_factory=list)  # delays of the faults caught during the fault
 
 
 def evaluate_faults(alarm: np.ndarray, faults: list[Fault]) -> dict:
@@ -161,17 +161,17 @@ def fmt_delays(delays: list[int]) -> str:
 
 def print_fault_table(name: str, result: dict) -> None:
     print(f"  {name}")
-    print("    porucha          | za běhu během | po opravě | zpoždění medián / max | stojící během | po opravě | překryto")
+    print("    fault            | running: during | after repair | delay median / max | stopped: during | after repair | covered")
     for t, label in FAULT_NAMES.items():
         run = result["table"].get((t, True), FaultResult())
         stop = result["table"].get((t, False), FaultResult())
-        print(f"    {label:<16} | {run.during:>2} z {run.total:<8} | {run.after_repair:<9} | {fmt_delays(run.delays):<21} | "
-              f"{stop.during:>2} z {stop.total:<8} | {stop.after_repair:<9} | {run.covered + stop.covered}")
-    print(f"    hlášení: {result['in_fault']} během poruch, {result['lingering']} doznívání po opravě, {result['false']} planých")
+        print(f"    {label:<16} | {run.during:>2} of {run.total:<9} | {run.after_repair:<12} | {fmt_delays(run.delays):<18} | "
+              f"{stop.during:>2} of {stop.total:<9} | {stop.after_repair:<12} | {run.covered + stop.covered}")
+    print(f"    alarms: {result['in_fault']} during faults, {result['lingering']} lingering after repair, {result['false']} false")
 
 
 def summarize(result: dict) -> dict:
-    """Shrnutí pro tabulku: za každý typ (běh + stání dohromady) během poruchy / celkem."""
+    """Summary for the table: for each type (running + stopped together) caught during the fault / total."""
     out = {}
     for t, label in FAULT_NAMES.items():
         rs = [result["table"].get((t, running), FaultResult()) for running in (True, False)]
@@ -195,18 +195,18 @@ def evaluate_set(trained: storage.TrainedModel, set_name: str, verbose: bool = T
             print(f"== {part['title']} (seed {seed}, {HOURS} h) ==")
         if part["key"] == "healthy":
             hours = (len(columns["speed"]) - WINDOW + 1) / 3600
-            for key, label in (("net", "Síť"), ("zscore", "Z-score")):
+            for key, label in (("net", "Detector"), ("zscore", "Z-score")):
                 alarms = intervals(result[key])
                 seconds = sum(e - s + 1 for s, e in alarms)
                 summary[f"healthy_{key}"] = {"false_alarms": len(alarms), "per_hour": len(alarms) / hours, "alarm_seconds": seconds}
                 if verbose:
-                    print(f"  {label:<8} plané poplachy: {len(alarms)} ({len(alarms) / hours:.2f} za hodinu), celkem {seconds} s hlášení")
+                    print(f"  {label:<8} false alarms: {len(alarms)} ({len(alarms) / hours:.2f} per hour), {seconds} s of alarm in total")
             if verbose:
                 s = result["scores"]
-                print(f"  skóre sítě (hranice 1): medián {np.nanmedian(s):.3f}, 99,9. percentil {np.nanpercentile(s, 99.9):.3f}, max {np.nanmax(s):.3f}")
+                print(f"  detector score (limit 1): median {np.nanmedian(s):.3f}, 99.9th percentile {np.nanpercentile(s, 99.9):.3f}, max {np.nanmax(s):.3f}")
         else:
             faults = fault_events(columns)
-            for key, label in (("net", "Síť"), ("zscore", "Z-score")):
+            for key, label in (("net", "Detector"), ("zscore", "Z-score")):
                 r = evaluate_faults(result[key], faults)
                 summary[f"{part['key']}_{key}"] = summarize(r)
                 if verbose:
@@ -218,19 +218,19 @@ def evaluate_set(trained: storage.TrainedModel, set_name: str, verbose: bool = T
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Test naučeného detektoru")
+    parser = argparse.ArgumentParser(description="Test of the trained detector")
     parser.add_argument("--set", choices=list(SETS), default="final")
-    parser.add_argument("--model", default=storage.MODEL_DIR_NAME, help="složka s modelem uvnitř data/")
+    parser.add_argument("--model", default=storage.MODEL_DIR_NAME, help="model folder inside data/")
     args = parser.parse_args()
     trained = storage.load(folder=storage.DATA_DIR / args.model)
     if trained is None:
-        print("Model není naučený. Nejdřív spusť učení (tlačítko Naučit nebo python -m anomaly.train).")
+        print("The model is not trained. Run the training first (the Learn button or python -m anomaly.train).")
         sys.exit(1)
-    print(f"Model: {trained.config['name']}, naučen {trained.meta.get('created')} (data pro učení seed 101)\n")
+    print(f"Model: {trained.config['name']}, trained {trained.meta.get('created')} (training data seed 101)\n")
     summary = evaluate_set(trained, args.set)
     out = storage.DATA_DIR / SETS[args.set]["folder"] / f"results_{args.model}.json"
     out.write_text(json.dumps({"config": trained.config, "summary": summary}, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"Výsledky uloženy do {out}")
+    print(f"Results saved to {out}")
 
 
 if __name__ == "__main__":

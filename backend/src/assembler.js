@@ -1,40 +1,40 @@
-// Skládání záznamů: hodnoty z OPC UA chodí po jednotlivých tagech a v libovolném pořadí.
-// Simulátor dá všem měřeným hodnotám z jednoho kroku stejný čas zdroje (source timestamp),
-// podle něj je tady seskupíme do jednoho záznamu za sekundu.
-// - žádná sekunda se neztratí: záznam se vydá, jakmile má všechny měřené hodnoty
-// - žádná se nezdvojí: čas, který už byl vydán (nebo je starší), se zahodí
-// - záznamy jdou vždy ve vzestupném pořadí času
+// Assembling records: values from OPC UA arrive tag by tag and in any order.
+// The simulator gives all measured values from one step the same source timestamp,
+// which is used here to group them into one record per second.
+// - no second is lost: a record is emitted as soon as it has all measured values
+// - none is duplicated: a time that was already emitted (or is older) is dropped
+// - records always go in ascending order of time
 
 import { rms, crestFactor } from './metrics.js';
 
 export class RecordAssembler {
   /**
    * @param {object} options
-   * @param {string[]} options.measuredKeys klíče měřených hodnot (včetně 'waveform')
+   * @param {string[]} options.measuredKeys keys of the measured values (including 'waveform')
    * @param {(record: object, waveform: Float32Array) => void} options.onRecord
-   * @param {number} [options.graceMs] jak dlouho čekat na chybějící hodnotu, než se záznam doplní
-   * @param {() => number} [options.now] hodiny (kvůli testům)
+   * @param {number} [options.graceMs] how long to wait for a missing value before the record is filled in
+   * @param {() => number} [options.now] clock (for tests)
    */
   constructor({ measuredKeys, onRecord, graceMs = 2000, now = () => Date.now() }) {
     this.measuredKeys = measuredKeys;
     this.onRecord = onRecord;
     this.graceMs = graceMs;
     this.now = now;
-    this.pending = new Map(); // čas zdroje (ms) -> { values, firstSeen }
-    this.lastEmitted = -Infinity; // čas posledního vydaného záznamu
-    this.lastKnown = {}; // poslední vydané měřené hodnoty
-    this.state = {}; // poslední stav ovládání (running, speedSetpoint, ...)
-    this.dropped = 0; // kolik neúplných skupin bez kmitání bylo zahozeno
+    this.pending = new Map(); // source time (ms) -> { values, firstSeen }
+    this.lastEmitted = -Infinity; // time of the last emitted record
+    this.lastKnown = {}; // last emitted measured values
+    this.state = {}; // last state of the controls (running, speedSetpoint, ...)
+    this.dropped = 0; // how many incomplete groups without vibration were dropped
   }
 
-  /** Stav ovládání: poslední hodnota se přidá do dalšího záznamu. */
+  /** State of the controls: the last value is added to the next record. */
   setState(key, value) {
     this.state[key] = value;
   }
 
-  /** Měřená hodnota s časem zdroje v ms. */
+  /** A measured value with its source time in ms. */
   addMeasured(key, value, sourceTime) {
-    if (sourceTime <= this.lastEmitted) return; // už vydáno nebo opožděné -> zahodit
+    if (sourceTime <= this.lastEmitted) return; // already emitted or late -> drop
     let group = this.pending.get(sourceTime);
     if (!group) {
       group = { values: {}, firstSeen: this.now() };
@@ -45,9 +45,9 @@ export class RecordAssembler {
   }
 
   /**
-   * Vydá hotové záznamy v pořadí. Volá se po každé hodnotě a pravidelně z časovače,
-   * aby se neúplná skupina po uplynutí graceMs doplnila poslední známou hodnotou.
-   * (OPC UA nepošle hodnotu, kterou server mezi vzorky nezachytil; kmitání ale musí být.)
+   * Emits finished records in order. Called after every value and regularly from a timer,
+   * so that an incomplete group is filled in with the last known value once graceMs has passed.
+   * (OPC UA does not send a value the server missed between samples; vibration must be present, though.)
    */
   flush() {
     const times = [...this.pending.keys()].sort((a, b) => a - b);
@@ -56,7 +56,7 @@ export class RecordAssembler {
       const complete = this.measuredKeys.every((key) => key in group.values);
       if (!complete) {
         const waited = this.now() - group.firstSeen >= this.graceMs;
-        if (!waited) break; // čekáme na zbytek; novější záznamy nesmí předběhnout
+        if (!waited) break; // waiting for the rest; newer records must not overtake
         if (!('waveform' in group.values)) {
           this.pending.delete(time);
           this.dropped++;
@@ -68,7 +68,7 @@ export class RecordAssembler {
     }
   }
 
-  /** Zapomene rozpracované skupiny (při novém připojení). Čas posledního záznamu zůstává. */
+  /** Forgets unfinished groups (on a new connection). The time of the last record stays. */
   clearPending() {
     this.pending.clear();
   }
@@ -76,8 +76,8 @@ export class RecordAssembler {
   #emit(time, values) {
     const merged = { ...this.lastKnown, ...values };
     const { waveform, ...measured } = merged;
-    // filled = některá hodnota chyběla a doplnila se poslední známá.
-    // Takový záznam se zobrazí, ale do okna pro síť nesmí (vypadal by jako zamrzlý snímač).
+    // filled = some value was missing and was filled in with the last known one.
+    // Such a record is displayed, but must not enter the detector window (it would look like a frozen sensor).
     const filled = this.measuredKeys.some((key) => !(key in values));
     this.lastKnown = merged;
     this.lastEmitted = time;

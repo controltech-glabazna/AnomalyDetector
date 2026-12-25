@@ -1,20 +1,20 @@
 <script setup>
-// Časová osa pod grafem skóre: kdy hlásila síť, kdy z-score a kdy opravdu běžela porucha.
-// Stejné časové okno (30 min končících „teď“) a stejný levý okraj jako graf skóre.
+// Timeline below the score chart: when the detector raised an alarm, when z-score did and when a fault was really running.
+// The same time window (30 min ending "now") and the same left edge as the score chart.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { FAULT_NAMES } from '../charts/quantities.js';
 import { formatTime } from '../charts/helpers.js';
 
 const props = defineProps({
-  labelWidth: { type: Number, default: 80 }, // = šířka osy Y grafu skóre
+  labelWidth: { type: Number, default: 80 }, // = width of the Y axis of the score chart
   showTruth: { type: Boolean, default: true },
 });
 
 const WINDOW_MS = 30 * 60 * 1000;
 const { state, history, revision, detectionHistory, detectionRevision } = useMachine();
 
-/** Souvislé úseky, kdy key(záznam) platí; mezera v datech úsek ukončí. */
+/** Continuous periods in which active(record) holds; a gap in the data ends the period. */
 function runs(records, active, label) {
   const out = [];
   let current = null;
@@ -37,7 +37,7 @@ function runs(records, active, label) {
 }
 
 const lanes = computed(() => {
-  revision.value; // přepočítat při nových datech
+  revision.value; // recompute on new data
   detectionRevision.value;
   const from = state.now - WINDOW_MS;
   const position = (seg) => {
@@ -47,15 +47,15 @@ const lanes = computed(() => {
   };
   const visible = (seg) => seg.end >= from;
   const result = [
-    { key: 'net', title: 'Síť', segments: runs(detectionHistory, (e) => e.alarm, () => 'hlášení sítě') },
-    { key: 'zscore', title: 'Z-score', segments: runs(detectionHistory, (e) => e.zAlarm, () => 'hlášení z-score') },
+    { key: 'net', title: 'Detector', segments: runs(detectionHistory, (e) => e.alarm, () => 'detector alarm') },
+    { key: 'zscore', title: 'Z-score', segments: runs(detectionHistory, (e) => e.zAlarm, () => 'z-score alarm') },
   ];
   if (props.showTruth) {
     result.push({
       key: 'fault',
-      title: 'Porucha',
+      title: 'Fault',
       note: true,
-      segments: runs(history, (r) => r.faultActive === true && r.faultType > 0, (r) => FAULT_NAMES[r.faultType] ?? 'porucha'),
+      segments: runs(history, (r) => r.faultActive === true && r.faultType > 0, (r) => FAULT_NAMES[r.faultType] ?? 'fault'),
     });
   }
   return result.map((lane) => ({ ...lane, segments: lane.segments.filter(visible).map(position) }));
@@ -77,7 +77,7 @@ const lanes = computed(() => {
         ></span>
       </div>
     </div>
-    <p v-if="showTruth" class="note muted">* skutečná porucha ze simulátoru, slouží jen k vyhodnocení, detektor ji nevidí</p>
+    <p v-if="showTruth" class="note muted">* actual fault from the simulator, used only for evaluation; the detector does not see it</p>
   </div>
 </template>
 
@@ -101,7 +101,7 @@ const lanes = computed(() => {
   position: relative;
   flex: 1;
   height: 16px;
-  margin-right: 12px; /* = pravý okraj grafu skóre */
+  margin-right: 12px; /* = right edge of the score chart */
   background: var(--lane-empty);
   border-radius: 3px;
 }

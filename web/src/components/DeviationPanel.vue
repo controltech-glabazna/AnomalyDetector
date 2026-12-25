@@ -1,7 +1,7 @@
 <script setup>
-// Co se nejvíc liší: podíl veličin na odchylce (z poměrů k hranicím) a u veličin nad hranicí poměr k ní.
-// Popis odchylky větou je v panelu Stav a v seznamu anomálií.
-// Je to nápověda, kde hledat, ne určení poruchy.
+// What differs most: share of each quantity in the deviation (from the ratios to the limits), plus the ratio for quantities over the limit.
+// The sentence describing the deviation is in the State panel and in the anomaly list.
+// It is a hint where to look, not an identification of the fault.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber } from '../charts/helpers.js';
@@ -23,20 +23,20 @@ const rows = computed(() => {
 
 <template>
   <section class="panel">
-    <h2>Co se nejvíc liší</h2>
+    <h2>What differs most</h2>
     <template v-if="rows.length">
       <div v-for="row in rows" :key="row.key" class="row-item">
         <div class="line">
           <span class="name">{{ row.label }}</span>
           <span class="value">
-            <span v-if="row.ratio > 1" class="over">{{ formatNumber(row.ratio, 1) }}× hranice · </span>{{ formatNumber(row.share * 100, 0) }} %
+            <span v-if="row.ratio > 1" class="over">{{ formatNumber(row.ratio, 1) }}× limit · </span>{{ formatNumber(row.share * 100, 0) }} %
           </span>
         </div>
         <div class="bar"><div class="fill" :style="{ width: `${row.share * 100}%`, background: `var(${row.color})` }"></div></div>
       </div>
-      <p class="note muted">Podíl ukazuje, kde se data nejvíc liší od naučeného normálu. Příčinu neurčuje.</p>
+      <p class="note muted">The share shows where the data differs most from the learned normal. It does not identify the cause.</p>
     </template>
-    <p v-else class="muted">Detektor teď nehlídá.</p>
+    <p v-else class="muted">The detector is not monitoring now.</p>
   </section>
 </template>
 

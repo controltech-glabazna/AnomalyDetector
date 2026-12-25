@@ -1,4 +1,4 @@
-"""Zpoždění hlášení a z-score."""
+"""Alarm delay and z-score."""
 
 from anomaly.detector import AlarmState, ZScoreDetector
 
@@ -7,7 +7,7 @@ def test_alarm_starts_after_3_seconds_and_ends_after_10():
     alarm = AlarmState()
     states = [alarm.update(True) for _ in range(3)]
     assert states == [False, False, True]
-    # krátký pokles pod hranici hlášení neukončí
+    # a short drop below the limit does not end the alarm
     assert all(alarm.update(False) for _ in range(9))
     assert alarm.update(True) is True
     states = [alarm.update(False) for _ in range(10)]

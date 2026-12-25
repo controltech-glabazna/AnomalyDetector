@@ -1,15 +1,15 @@
 <script setup>
-// Detektor: stav, tlačítko „Naučit“, průběh učení a případná chyba.
+// Detector: state, the "Learn" button, training progress and any error.
 import { computed, ref } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber } from '../charts/helpers.js';
 
 const STATE_LABELS = {
-  untrained: 'Nenaučeno',
-  training: 'Učení',
-  collecting: 'Sbírám data',
-  monitoring: 'Hlídání',
-  error: 'Chyba',
+  untrained: 'Not trained',
+  training: 'Training',
+  collecting: 'Collecting data',
+  monitoring: 'Monitoring',
+  error: 'Error',
 };
 const { state, startTraining, canControl } = useMachine();
 const detector = computed(() => state.status?.detector ?? null);
@@ -18,7 +18,7 @@ const training = computed(() => detector.value?.state === 'training');
 const progress = computed(() => detector.value?.training ?? null);
 const percent = computed(() => Math.round((progress.value?.fraction ?? 0) * 100));
 
-// krátký stav sítě při hlídání (podrobnosti budou na stránce Anomálie)
+// short detector result while monitoring (details are on the Anomalies page)
 const result = computed(() => (detector.value?.state === 'monitoring' ? state.detection : null));
 
 const startError = ref('');
@@ -31,10 +31,10 @@ async function train() {
 
 <template>
   <section class="panel">
-    <h2>Detektor</h2>
+    <h2>Detector</h2>
     <div class="row line">
       <span class="state" :class="detector?.state">{{ label }}</span>
-      <button class="primary" :disabled="!canControl || training" @click="train">Naučit</button>
+      <button class="primary" :disabled="!canControl || training" @click="train">Learn</button>
     </div>
 
     <div v-if="training && progress" class="progress">
@@ -43,11 +43,11 @@ async function train() {
     </div>
 
     <p v-if="result" class="hint">
-      Skóre {{ formatNumber(result.score, 3) }}, hranice {{ formatNumber(result.threshold, 3) }}:
-      <strong :class="{ alarm: result.alarm }">{{ result.alarm ? 'anomálie' : 'normální provoz' }}</strong>
+      Score {{ formatNumber(result.score, 3) }}, limit {{ formatNumber(result.threshold, 3) }}:
+      <strong :class="{ alarm: result.alarm }">{{ result.alarm ? 'anomaly' : 'normal operation' }}</strong>
     </p>
-    <p v-else-if="detector?.state === 'collecting'" class="hint muted">Čekám na 60 s souvislých dat.</p>
-    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Naučení trvá asi minutu, poruchy se během něj zamknou.</p>
+    <p v-else-if="detector?.state === 'collecting'" class="hint muted">Waiting for 60 s of continuous data.</p>
+    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Training takes about a minute; faults are locked meanwhile.</p>
 
     <p v-if="detector?.error" class="error">{{ detector.error }}</p>
     <p v-if="startError" class="error">{{ startError }}</p>

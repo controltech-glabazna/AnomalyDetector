@@ -1,23 +1,23 @@
-"""Nastavení detektoru. Každý krok ladění je jedno nastavení, aby šlo porovnat, co přinesl.
+"""Detector configuration. Each tuning step is one configuration, so that its benefit can be compared.
 
-- volatility: "network"  = kolísání jde do sítě (první verze)
-              "separate" = kolísání se hodnotí zvlášť proti rozpětí ze zdravých dat (krok 1)
-- masked:     False = síť skládá celé okno (první verze)
-              True  = síť dopočítává zakrytou veličinu z ostatních (krok 2)
-- thresholds: "global" = jedna hranice pro celkové skóre
-              "per_quantity_regime" = hranice zvlášť pro každou veličinu a pro ustálený
-                                      provoz / změnu otáček, skóre = největší poměr k hranici (krok 3)
-- value_percentile: percentil hranic (u "global" pro skóre, u "per_quantity_regime" pro každou veličinu)
-- threshold_margin: rezerva hranic veličin (hranice = percentil × rezerva), určená na vývojových zdravých datech
-- volatility_band: percentily zdravého rozpětí kolísání (spodní, horní)
-- volatility_margin: rezerva rozpětí kolísání (1,5 = rozpětí se rozšíří 1,5× na obě strany)
-- training_hours: délka dat pro učení (krok 4: 24 h)
+- volatility: "network"  = the fluctuation goes to the network (first version)
+              "separate" = the fluctuation is evaluated separately against the range from healthy data (step 1)
+- masked:     False = the network reconstructs the whole window (first version)
+              True  = the network fills in a hidden quantity from the others (step 2)
+- thresholds: "global" = one limit for the overall score
+              "per_quantity_regime" = a separate limit for each quantity and for steady
+                                      operation / speed change, score = the largest ratio to the limit (step 3)
+- value_percentile: percentile of the limits ("global": of the score, "per_quantity_regime": of each quantity)
+- threshold_margin: safety margin of the quantity limits (limit = percentile × margin), set on healthy development data
+- volatility_band: percentiles of the healthy fluctuation range (lower, upper)
+- volatility_margin: safety margin of the fluctuation range (1.5 = the range is widened 1.5× on both sides)
+- training_hours: length of the training data (step 4: 24 h)
 """
 
 from __future__ import annotations
 
 FIRST_VERSION = {
-    "name": "první verze",
+    "name": "first version",
     "volatility": "network",
     "masked": False,
     "thresholds": "global",
@@ -28,24 +28,48 @@ FIRST_VERSION = {
     "training_hours": 8,
 }
 
-STEP1 = {**FIRST_VERSION, "name": "krok 1: kolísání zvlášť", "volatility": "separate", "volatility_band": (0.05, 99.95)}
-# krok 1b: rozpětí kolísání od nejmenší po největší hodnotu z odložené části, rezerva 1,5×
-# (u 0,05./99,95. percentilu dělalo samo kolísání zdravých dat planá hlášení)
-STEP1B = {**STEP1, "name": "krok 1b: širší rozpětí kolísání", "volatility_band": (0.0, 100.0), "volatility_margin": 1.5}
-STEP2 = {**STEP1B, "name": "krok 2: zakrývání", "masked": True}
-STEP3 = {**STEP2, "name": "krok 3: hranice po veličinách a režimech", "thresholds": "per_quantity_regime"}
-STEP4 = {**STEP3, "name": "krok 4: 24 h dat pro učení", "training_hours": 24}
-# rezerva hranic veličin (hranice byly s 24 h dat příliš těsné, planá hlášení měla poměr 1,0 až 2,8)
-STEP4_M2 = {**STEP4, "name": "krok 4 + rezerva hranic 2×", "threshold_margin": 2.0}
-STEP4_M3 = {**STEP4, "name": "krok 4 + rezerva hranic 3×", "threshold_margin": 3.0}
-# srovnání (ne pro použití): vybrané nastavení bez zakrývání, aby bylo vidět, co zakrývání přináší
-STEP4_M3_NO_MASK = {**STEP4_M3, "name": "vybrané nastavení bez zakrývání", "masked": False}
+STEP1 = {**FIRST_VERSION, "name": "step 1: separate fluctuation check", "volatility": "separate", "volatility_band": (0.05, 99.95)}
+# step 1b: fluctuation range from the smallest to the largest value of the held-out part, margin 1.5×
+# (with the 0.05/99.95 percentiles, the fluctuation of healthy data alone caused false alarms)
+STEP1B = {**STEP1, "name": "step 1b: wider fluctuation range", "volatility_band": (0.0, 100.0), "volatility_margin": 1.5}
+STEP2 = {**STEP1B, "name": "step 2: masking", "masked": True}
+STEP3 = {**STEP2, "name": "step 3: limits per quantity and regime", "thresholds": "per_quantity_regime"}
+STEP4 = {**STEP3, "name": "step 4: 24 h of training data", "training_hours": 24}
+# safety margin of the quantity limits (with 24 h of data the limits were too tight, false alarms had ratios of 1.0 to 2.8)
+STEP4_M2 = {**STEP4, "name": "step 4 + limit margin 2×", "threshold_margin": 2.0}
+STEP4_M3 = {**STEP4, "name": "step 4 + limit margin 3×", "threshold_margin": 3.0}
+# comparison (not for use): the chosen configuration without masking, to show what masking brings
+STEP4_M3_NO_MASK = {**STEP4_M3, "name": "chosen configuration without masking", "masked": False}
 
-# nastavení, které používá tlačítko Naučit: vybráno laděním na vývojových datech (seedy 501, 502, 505)
+# configuration used by the Learn button: chosen by tuning on development data (seeds 501, 502, 505)
 DEFAULT_CONFIG = STEP4_M3
 
-# teplota závisí na delší minulosti než 60 s: při zakrytí zůstane vidět začátek okna
+ALL_CONFIGS = (FIRST_VERSION, STEP1, STEP1B, STEP2, STEP3, STEP4, STEP4_M2, STEP4_M3, STEP4_M3_NO_MASK)
+
+
+def with_current_name(config: dict) -> dict:
+    """Returns a saved configuration with the name used in this file.
+
+    Models and tuning results saved earlier carry an older name of the same configuration.
+    The configuration is therefore recognised by its parameters, never by its name.
+    An unknown combination of parameters keeps the name it was saved with.
+    """
+
+    def parameters(c: dict) -> dict:
+        full = {**FIRST_VERSION, **c}  # older files may lack a parameter added later
+        band = full["volatility_band"]
+        full["volatility_band"] = None if band is None else tuple(band)  # JSON turns a tuple into a list
+        del full["name"]
+        return full
+
+    for known in ALL_CONFIGS:
+        if parameters(known) == parameters(config):
+            return {**config, "name": known["name"]}
+    return config
+
+
+# temperature depends on a longer past than 60 s: when hidden, the start of the window stays visible
 TEMPERATURE_VISIBLE_SECONDS = 15
 
-# změna otáček = rozdíl největších a nejmenších naměřených otáček v okně nad touto mezí
-REGIME_SPEED_RANGE = 50.0  # ot/min
+# speed change = difference between the highest and lowest measured speed in the window above this limit
+REGIME_SPEED_RANGE = 50.0  # rpm

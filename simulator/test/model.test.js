@@ -1,10 +1,10 @@
-// Testy modelu stroje bez poruch.
+// Tests of the machine model without faults.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PumpModel } from '../src/model/pump.js';
 import { runFor, steadyMachine, average, correlation } from './helpers.js';
 
-test('hodnoty rostou s otáčkami', () => {
+test('values grow with speed', () => {
   const results = [600, 1200, 1800].map((speed) => average(steadyMachine(speed)));
   for (const key of ['speed', 'pressure', 'current', 'temperature', 'rms']) {
     assert.ok(results[0][key] < results[1][key], `${key}: 600 < 1200`);
@@ -12,16 +12,16 @@ test('hodnoty rostou s otáčkami', () => {
   }
 });
 
-test('hodnoty při jmenovitých otáčkách odpovídají zadání', () => {
+test('values at nominal speed match the specification', () => {
   const v = average(steadyMachine(1500));
-  assert.ok(Math.abs(v.speed - 1500) < 5, `otáčky ${v.speed}`);
-  assert.ok(Math.abs(v.pressure - 4) < 0.2, `tlak ${v.pressure}`);
-  assert.ok(Math.abs(v.current - 14) < 0.5, `proud ${v.current}`);
-  assert.ok(Math.abs(v.temperature - 60) < 2, `teplota ${v.temperature}`);
+  assert.ok(Math.abs(v.speed - 1500) < 5, `speed ${v.speed}`);
+  assert.ok(Math.abs(v.pressure - 4) < 0.2, `pressure ${v.pressure}`);
+  assert.ok(Math.abs(v.current - 14) < 0.5, `current ${v.current}`);
+  assert.ok(Math.abs(v.temperature - 60) < 2, `temperature ${v.temperature}`);
   assert.ok(Math.abs(v.rms - 1.5) < 0.15, `RMS ${v.rms}`);
 });
 
-test('vypnutý stroj: nulové otáčky a proud, teplota okolí', () => {
+test('machine off: zero speed and current, ambient temperature', () => {
   const v = average(steadyMachine(0));
   assert.equal(v.speed, 0);
   assert.equal(v.current, 0);
@@ -29,29 +29,29 @@ test('vypnutý stroj: nulové otáčky a proud, teplota okolí', () => {
   assert.ok(v.rms < 0.1);
 });
 
-test('otáčky plynule dobíhají k žádané hodnotě během sekund', () => {
+test('speed approaches the setpoint smoothly within seconds', () => {
   const model = new PumpModel({ seed: 2 });
   model.write('SpeedSetpoint', 1500);
   model.write('Running', true);
   model.step();
-  assert.ok(model.speed > 100 && model.speed < 1000, `po 1 s ${model.speed}`);
+  assert.ok(model.speed > 100 && model.speed < 1000, `after 1 s ${model.speed}`);
   runFor(model, 14);
-  assert.ok(Math.abs(model.speed - 1500) < 15, `po 15 s ${model.speed}`);
+  assert.ok(Math.abs(model.speed - 1500) < 15, `after 15 s ${model.speed}`);
 });
 
-test('teplota se zpožďuje (časová konstanta asi 5 minut)', () => {
+test('temperature lags (time constant about 5 minutes)', () => {
   const model = new PumpModel({ seed: 3 });
   model.write('SpeedSetpoint', 1500);
   model.write('Running', true);
   const rise = 60 - 22;
   runFor(model, 30);
-  assert.ok(model.temperature - 22 < 0.15 * rise, `po 30 s ${model.temperature}`);
+  assert.ok(model.temperature - 22 < 0.15 * rise, `after 30 s ${model.temperature}`);
   runFor(model, 270);
   const fraction = (model.temperature - 22) / rise;
-  assert.ok(fraction > 0.55 && fraction < 0.7, `po 5 min ${(fraction * 100).toFixed(0)} % změny`);
+  assert.ok(fraction > 0.55 && fraction < 0.7, `after 5 min ${(fraction * 100).toFixed(0)} % of the change`);
 });
 
-test('zátěž kolísá asi o 1 % a projeví se v tlaku i proudu zároveň', () => {
+test('load varies by about 1 % and shows in pressure and current at the same time', () => {
   const model = steadyMachine(1500, { seed: 4 });
   const pressure = [];
   const current = [];
@@ -62,11 +62,11 @@ test('zátěž kolísá asi o 1 % a projeví se v tlaku i proudu zároveň', () 
   }
   const mean = pressure.reduce((s, x) => s + x, 0) / pressure.length;
   const std = Math.sqrt(pressure.reduce((s, x) => s + (x - mean) ** 2, 0) / pressure.length);
-  assert.ok(std / mean > 0.003 && std / mean < 0.03, `kolísání tlaku ${((std / mean) * 100).toFixed(2)} %`);
-  assert.ok(correlation(pressure, current) > 0.5, 'tlak a proud kolísají spolu');
+  assert.ok(std / mean > 0.003 && std / mean < 0.03, `pressure variation ${((std / mean) * 100).toFixed(2)} %`);
+  assert.ok(correlation(pressure, current) > 0.5, 'pressure and current vary together');
 });
 
-test('měřené hodnoty mají šum', () => {
+test('measured values have noise', () => {
   const model = steadyMachine(1500, { seed: 5 });
   const temps = new Set();
   for (let i = 0; i < 10; i++) {
@@ -76,7 +76,7 @@ test('měřené hodnoty mají šum', () => {
   assert.equal(temps.size, 10);
 });
 
-test('zápis mimo rozsah je odmítnut', () => {
+test('a write out of range is rejected', () => {
   const model = new PumpModel();
   assert.equal(model.write('SpeedSetpoint', 1801), 'out_of_range');
   assert.equal(model.write('SpeedSetpoint', -1), 'out_of_range');
@@ -92,7 +92,7 @@ test('zápis mimo rozsah je odmítnut', () => {
   assert.equal(model.write('FaultSpeedup', 10000), null);
 });
 
-test('ruční změna otáček nebo Running vypne program', () => {
+test('a manual change of speed or Running turns the program off', () => {
   const model = new PumpModel();
   model.write('ProgramActive', true);
   model.write('SpeedSetpoint', 1000);

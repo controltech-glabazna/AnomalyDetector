@@ -131,7 +131,9 @@ input[type='range'] {
 .segmented button:last-child {
   border-right: none;
 }
-button.selected {
+/* the hover variant is listed too, otherwise the general button:hover rule would win and hide the selection */
+button.selected,
+button.selected:hover:not(:disabled) {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-on-accent);

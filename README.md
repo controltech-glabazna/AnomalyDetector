@@ -2,6 +2,8 @@
 
 A demo: a simulator of a pump with a motor, a detector trained on its normal operation (a neural network or gradient boosting), and a web that shows anomalies. The specification is in [SPEC.md](SPEC.md).
 
+How the application works (PDF): [English](<docs/AnomalyDetector - How it works.pdf>) | [Czech](<docs/AnomalyDetector - How it works (Czech).pdf>)
+
 ## Block 1: simulator (`simulator/`)
 
 Installation (once):

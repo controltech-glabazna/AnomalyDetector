@@ -61,6 +61,9 @@ button.danger {
   border-color: var(--color-danger);
   color: var(--color-on-danger);
 }
+button.danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+}
 
 input[type='number'] {
   font: inherit;

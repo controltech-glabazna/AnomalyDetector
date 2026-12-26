@@ -11,7 +11,8 @@
 - threshold_margin: safety margin of the quantity limits (limit = percentile × margin), set on healthy development data
 - volatility_band: percentiles of the healthy fluctuation range (lower, upper)
 - volatility_margin: safety margin of the fluctuation range (1.5 = the range is widened 1.5× on both sides)
-- training_hours: length of the training data (step 4: 24 h)
+- training_hours: length of the training data following the operating program (step 4: 24 h)
+- training_start_hours: length of the series of healthy starts added after it (block 7: 24 h)
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ FIRST_VERSION = {
     "volatility_band": None,
     "volatility_margin": 1.0,
     "training_hours": 8,
+    "training_start_hours": 0,
 }
 
 STEP1 = {**FIRST_VERSION, "name": "step 1: separate fluctuation check", "volatility": "separate", "volatility_band": (0.05, 99.95)}
@@ -41,10 +43,14 @@ STEP4_M3 = {**STEP4, "name": "step 4 + limit margin 3×", "threshold_margin": 3.
 # comparison (not for use): the chosen configuration without masking, to show what masking brings
 STEP4_M3_NO_MASK = {**STEP4_M3, "name": "chosen configuration without masking", "masked": False}
 
-# configuration used by the Learn button: chosen by tuning on development data (seeds 501, 502, 505)
-DEFAULT_CONFIG = STEP4_M3
+# block 7: cold and warm starts in the training data. Margin 2.5: with 2 there were still false alarms at starts,
+# with 3 fewer worn bearings were caught (checked with three seeds of the training)
+BLOCK7 = {**STEP4_M3, "name": "block 7: with a series of starts, limit margin 2.5×", "threshold_margin": 2.5, "training_start_hours": 24}
 
-ALL_CONFIGS = (FIRST_VERSION, STEP1, STEP1B, STEP2, STEP3, STEP4, STEP4_M2, STEP4_M3, STEP4_M3_NO_MASK)
+# configuration used by the Learn button: chosen by tuning on development data
+DEFAULT_CONFIG = BLOCK7
+
+ALL_CONFIGS = (FIRST_VERSION, STEP1, STEP1B, STEP2, STEP3, STEP4, STEP4_M2, STEP4_M3, STEP4_M3_NO_MASK, BLOCK7)
 
 
 def with_current_name(config: dict) -> dict:
@@ -78,12 +84,14 @@ BOOSTING_DEFAULT = {
     "trees": 300,
     "learning_rate": 0.1,
     "leaves": 31,
-    "min_samples_leaf": 20,
+    "min_samples_leaf": 200,  # with 20 the estimate of current at 300 rpm rested on a few random values
+    "regime_seconds": 70,  # the inputs of the oldest of the 60 estimates look another 10 s back
     "value_percentile": 99.9,
     "threshold_margin": 3.0,
     "volatility_band": (0.0, 100.0),
     "volatility_margin": 1.5,
     "training_hours": 24,
+    "training_start_hours": 24,
 }
 
 # temperature depends on a longer past than 60 s: when hidden, the start of the window stays visible

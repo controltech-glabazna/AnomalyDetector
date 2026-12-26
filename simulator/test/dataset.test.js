@@ -1,7 +1,8 @@
 // Test of accelerated CSV generation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateCsv } from '../src/dataset.js';
+import { generateCsv, generateStartCsv } from '../src/dataset.js';
+import { testStarts } from '../src/starts.js';
 import { PumpModel } from '../src/model/pump.js';
 import { rms } from '../../shared/signal.js';
 
@@ -50,4 +51,43 @@ test('the generator uses the same model and the same RMS computation as live mod
     assert.equal(cols[4], model.measured.temperature.toFixed(2));
     assert.equal(cols[5], rms(model.waveform).toFixed(4));
   }
+});
+
+test('a series of starts follows the program without changing it and is repeatable', () => {
+  const options = { seconds: 1800, seed: 5, startSeconds: 4 * 3600 };
+  const csv = generateCsv(options);
+  assert.equal(csv, generateCsv(options));
+  assert.ok(csv.startsWith(generateCsv({ seconds: 1800, seed: 5 })), 'the rows of the program are the same as without the starts');
+  assert.equal(csv.trimEnd().split('\n').length, 1 + 1800 + 4 * 3600);
+});
+
+test('the series contains cold, warm and hot starts, exactly 300 and 1800 rpm, and no pause under a minute', () => {
+  const rows = generateCsv({ seconds: 60, seed: 101, startSeconds: 24 * 3600 }).trimEnd().split('\n').slice(1).map((l) => l.split(',').map(Number));
+  const starts = [];
+  let stopped = 0; // the motor is off = the current is exactly 0
+  rows.forEach(([, , , current, temperature], i) => {
+    if (current === 0) stopped++;
+    else {
+      if (stopped && i > 60 && i + 30 < rows.length) starts.push({ pause: stopped, temperature, speed: rows[i + 30][1] });
+      stopped = 0;
+    }
+  });
+  assert.ok(starts.length >= 60, `${starts.length} starts`);
+  assert.ok(Math.min(...starts.map((s) => s.pause)) >= 60);
+  for (const [name, low, high] of [['cold', 0, 30], ['warm', 30, 50], ['hot', 60, 100]]) {
+    assert.ok(starts.filter((s) => s.temperature >= low && s.temperature < high).length >= 5, name);
+  }
+  for (const speed of [300, 1800]) assert.ok(starts.filter((s) => Math.abs(s.speed - speed) < 3).length >= 3, `${speed} rpm`);
+});
+
+test('starts of the test: cold ones with every seed, warm ones with two, the machine starts after the pause', () => {
+  const starts = testStarts([7, 8, 9]);
+  assert.equal(starts.filter((s) => s.kind === 'cold').length, 30);
+  assert.equal(starts.filter((s) => s.kind === 'warm').length, 144);
+  assert.equal(new Set(starts.map((s) => JSON.stringify(s))).size, starts.length, 'none is repeated');
+  const speed = generateStartCsv({ before: 900, pause: 2, speed: 600, seed: 7 }).trimEnd().split('\n').slice(1).map((l) => Number(l.split(',')[1]));
+  assert.equal(speed.length, (30 + 2 + 10) * 60);
+  assert.ok(Math.abs(speed[1799] - 900) < 3);
+  assert.equal(speed[1919], 0);
+  assert.ok(speed[1920] > 0 && Math.abs(speed.at(-1) - 600) < 3);
 });

@@ -18,16 +18,17 @@ from . import storage
 from .evaluate import FAULT_NAMES, GENERATOR, evaluate_set
 from .train import train_from_csv
 
-STEPS = {"first": cfg.FIRST_VERSION, "step1": cfg.STEP1, "step1b": cfg.STEP1B, "step2": cfg.STEP2, "step3": cfg.STEP3, "step4": cfg.STEP4, "step4m2": cfg.STEP4_M2, "step4m3": cfg.STEP4_M3, "nomask": cfg.STEP4_M3_NO_MASK}
+STEPS = {"first": cfg.FIRST_VERSION, "step1": cfg.STEP1, "step1b": cfg.STEP1B, "step2": cfg.STEP2, "step3": cfg.STEP3, "step4": cfg.STEP4, "step4m2": cfg.STEP4_M2, "step4m3": cfg.STEP4_M3, "nomask": cfg.STEP4_M3_NO_MASK, "block7": cfg.BLOCK7}
 TABLE = storage.DATA_DIR / "dev" / "tuning.json"
 
 
-def training_csv(hours: int):
-    name = "train_seed101.csv" if hours == 8 else f"train_seed101_{hours}h.csv"
+def training_csv(hours: int, start_hours: int = 0):
+    """Training data as made by the Learn button. An existing file is reused."""
+    name = "train_seed101.csv" if hours == 8 else f"train_seed101_{hours}h{f'_starts{start_hours}h' if start_hours else ''}.csv"
     out = storage.DATA_DIR / "training" / name
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["node", str(GENERATOR), "--hours", str(hours), "--seed", "101", "--out", str(out)], check=True, capture_output=True)
+        subprocess.run(["node", str(GENERATOR), "--hours", str(hours), "--starts", str(start_hours), "--seed", "101", "--out", str(out)], check=True, capture_output=True)
     return out
 
 
@@ -77,8 +78,8 @@ def main() -> None:
     for key in sys.argv[1:]:
         config = STEPS[key]
         print(f"--- {config['name']} ---")
-        trained = train_from_csv(training_csv(config["training_hours"]), config=config)
-        summary = evaluate_set(trained, "dev", verbose=False)
+        trained = train_from_csv(training_csv(config["training_hours"], config["training_start_hours"]), config=config)
+        summary = evaluate_set(trained, "dev", verbose=False, with_starts=False)
         rows = [r for r in rows if r["name"] != config["name"]] + [row(config["name"], config, summary, trained.meta)]
         TABLE.parent.mkdir(parents=True, exist_ok=True)
         TABLE.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")

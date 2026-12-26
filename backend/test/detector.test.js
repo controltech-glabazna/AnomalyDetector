@@ -151,7 +151,7 @@ before(async () => {
     reconnectDelayMs: 500,
     watchdogMs: 60000,
     // steps are 100 ms apart, but the timer in Windows adds about 10 ms
-    detectorOptions: { intervalMs: 110, dataDir, trainingHours: 0.05, pollMs: 200 },
+    detectorOptions: { intervalMs: 110, dataDir, trainingHours: 0.05, trainingStartHours: 0.05, pollMs: 200 },
   });
   ws = new WebSocket(`ws://127.0.0.1:${backend.port}/ws`);
   ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
@@ -247,7 +247,7 @@ test('Learn: faults are turned off and locked, data is generated, then they are 
   await waitFor(() => lastStatus()?.detector?.state === 'training', 10000, 'state Training');
   await waitFor(() => lastStatus()?.detector?.faultsLocked === false, 20000, 'unlocked after training');
   assert.equal(lastStatus().detector.error, null);
-  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h.csv')), 'training data generated');
+  assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h_starts0.05h.csv')), 'training data generated');
   assert.deepEqual(trainRequests, [BOOSTING], 'only the chosen algorithm is trained');
 });
 

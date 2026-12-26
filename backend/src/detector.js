@@ -25,7 +25,8 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'
 export const DEFAULT_DATA_DIR = resolve(process.env.DATA_DIR ?? resolve(PROJECT_ROOT, 'data'));
 const GENERATOR = resolve(PROJECT_ROOT, 'simulator', 'src', 'generate.js');
 export const TRAINING_SEED = 101; // seed of the training data (the test uses different ones)
-export const TRAINING_HOURS = 24; // length of the training data (chosen by tuning, see README)
+export const TRAINING_HOURS = 24; // length of the operating program in the training data (chosen by tuning, see README)
+export const TRAINING_START_HOURS = 24; // length of the series of healthy cold and warm starts added after it
 
 /** Error codes. Logic uses the code, the text is only for display. */
 export const ErrorCode = {
@@ -80,8 +81,9 @@ export class Detector extends EventEmitter {
    * @param {number} [options.intervalMs] expected spacing of records (tests speed it up)
    * @param {string} [options.dataDir]
    * @param {number} [options.trainingHours]
+   * @param {number} [options.trainingStartHours]
    */
-  constructor({ mlUrl, getHistory, writeFaultMode, intervalMs = 1000, dataDir = DEFAULT_DATA_DIR, trainingHours = TRAINING_HOURS, pollMs = 2000 }) {
+  constructor({ mlUrl, getHistory, writeFaultMode, intervalMs = 1000, dataDir = DEFAULT_DATA_DIR, trainingHours = TRAINING_HOURS, trainingStartHours = TRAINING_START_HOURS, pollMs = 2000 }) {
     super();
     this.mlUrl = mlUrl;
     this.getHistory = getHistory;
@@ -89,6 +91,7 @@ export class Detector extends EventEmitter {
     this.intervalMs = intervalMs;
     this.dataDir = dataDir;
     this.trainingHours = trainingHours;
+    this.trainingStartHours = trainingStartHours;
     this.pollMs = pollMs;
 
     this.settingsFile = resolve(dataDir, 'detector-settings.json');
@@ -279,7 +282,7 @@ export class Detector extends EventEmitter {
       if (!write.ok) throw new Error(`Faults cannot be turned off (${write.status}). Is the simulator connected?`);
 
       // 2) accelerated generation of training data (the same model as the live simulator)
-      this.#progress('generating', 0, `Generating ${this.trainingHours} h of data`);
+      this.#progress('generating', 0, `Generating ${this.trainingHours + this.trainingStartHours} h of data`);
       await this.#generate();
 
       // 3)–5) training, limits and saving are done by the service; progress is read from /status
@@ -309,15 +312,15 @@ export class Detector extends EventEmitter {
     }
   }
 
-  /** Path to the training data inside data/, e.g. training/train_seed101_24h.csv. */
+  /** Path to the training data inside data/, e.g. training/train_seed101_24h_starts24h.csv. */
   #trainingCsv() {
-    return `training/train_seed${TRAINING_SEED}_${this.trainingHours}h.csv`;
+    return `training/train_seed${TRAINING_SEED}_${this.trainingHours}h_starts${this.trainingStartHours}h.csv`;
   }
 
   #generate() {
     const out = resolve(this.dataDir, this.#trainingCsv());
     mkdirSync(dirname(out), { recursive: true });
-    const args = [GENERATOR, '--hours', String(this.trainingHours), '--seed', String(TRAINING_SEED), '--out', out];
+    const args = [GENERATOR, '--hours', String(this.trainingHours), '--starts', String(this.trainingStartHours), '--seed', String(TRAINING_SEED), '--out', out];
     return new Promise((resolveRun, rejectRun) => {
       const child = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
       let stderr = '';

@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "generate": "node src/generate.js",
+    "generate:starts": "node src/generateStarts.js",
     "overview": "node src/overview.js",
     "test": "node --test"
   },

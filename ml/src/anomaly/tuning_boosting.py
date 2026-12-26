@@ -33,7 +33,7 @@ def main() -> None:
     rows = []
     for with_temperature in (False, True):
         config = {**BOOSTING_DEFAULT, "temperature_input": with_temperature, "threshold_margin": 1.0}
-        base = train_from_csv(training_csv(config["training_hours"]), config)
+        base = train_from_csv(training_csv(config["training_hours"], config["training_start_hours"]), config)
         label = "with temperature" if with_temperature else "without temperature"
         print(f"{label}: training {base.meta['seconds']} s, held-out error (normalised units) "
               + ", ".join(f"{name} {value:.4f}" for name, value in base.meta["held_out_rmse"].items()), flush=True)
@@ -41,7 +41,7 @@ def main() -> None:
             limits = (np.asarray(base.thresholds["per_regime"]) * margin).tolist()
             trained = replace(base, config={**config, "threshold_margin": margin}, thresholds={**base.thresholds, "per_regime": limits})
             rows.append({"name": f"{label}, margin {margin:g}×", "config": trained.config,
-                         "summary": evaluate_set(trained, "dev", verbose=False, with_zscore=False), "held_out_rmse": base.meta["held_out_rmse"]})
+                         "summary": evaluate_set(trained, "dev", verbose=False, with_zscore=False, with_starts=False), "held_out_rmse": base.meta["held_out_rmse"]})
     TABLE.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
     print()
     print_table(rows)

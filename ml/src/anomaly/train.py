@@ -9,7 +9,7 @@ Steps:
 6. return the model, normalisation and limits (saving is done by storage.save).
 
 Running from the command line (for experiments):
-    uv run python -m anomaly.train --csv ../data/training/train_seed101_24h.csv
+    uv run python -m anomaly.train --csv ../data/training/train_seed101_24h_starts24h.csv
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS
     values = data.only_quantities(columns)  # only the 5 quantities
 
     # 1) split into training and limits (raises SplitError when it is not possible)
-    split = data.choose_split(values["speed"], values["temperature"])
+    split = data.choose_split(values["speed"], values["temperature"], with_starts=config.get("training_start_hours", 0) > 0)
     train_starts = data.window_starts(split.train_blocks)
     val_starts = data.window_starts(split.validation_blocks)
 
@@ -154,6 +154,7 @@ def main() -> None:
     parser.add_argument("--csv", required=True)
     parser.add_argument("--algorithm", choices=ALGORITHMS, default=AUTOENCODER)
     parser.add_argument("--epochs", type=int, default=EPOCHS)
+    parser.add_argument("--seed", type=int, default=TRAIN_SEED, help="seed of the training of the autoencoder (experiments only)")
     parser.add_argument("--config", default="DEFAULT_CONFIG", help="configuration of the autoencoder from config.py, e.g. FIRST_VERSION")
     parser.add_argument("--model", help="save it to another folder in data/")
     args = parser.parse_args()
@@ -163,7 +164,7 @@ def main() -> None:
         print(f"Done in {boosted.meta['seconds']} s, saved to {storage.save(boosted, folder=folder)}")
         return
     config = getattr(config_module, args.config)
-    trained = train_from_csv(args.csv, config=config, epochs=args.epochs, progress=lambda p, f, m: print(m) if p != "training" else None)
+    trained = train_from_csv(args.csv, config=config, epochs=args.epochs, seed=args.seed, progress=lambda p, f, m: print(m) if p != "training" else None)
     folder = storage.save(trained, folder=folder)
     m = trained.meta
     print(f"Done in {m['seconds']} s ({trained.config['name']}), saved to {folder}")

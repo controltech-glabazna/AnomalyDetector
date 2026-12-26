@@ -55,7 +55,7 @@ function waveformToJson(t, samples) {
  * @param {number} [options.watchdogMs] how long without data until the connection is made again
  * @param {string[]} [options.allowedOrigins] pages from which a browser may open the WebSocket
  * @param {string} [options.mlUrl] address of the detection service
- * @param {object} [options.detectorOptions] detector options for tests (intervalMs, dataDir, trainingHours, pollMs)
+ * @param {object} [options.detectorOptions] detector options for tests (intervalMs, dataDir, trainingHours, trainingStartHours, pollMs)
  * @param {string|null} [options.anomalyLogFile] file with the anomaly list (null = do not save, tests)
  */
 export async function startBackend({

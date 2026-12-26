@@ -64,7 +64,7 @@ async function choose(algorithm) {
       <strong :class="{ alarm: result.alarm }">{{ result.alarm ? 'anomaly' : 'normal operation' }}</strong>
     </p>
     <p v-else-if="detector?.state === 'collecting'" class="hint muted">Waiting for 60 s of continuous data.</p>
-    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Training takes about a minute; faults are locked meanwhile.</p>
+    <p v-else-if="detector?.state === 'untrained'" class="hint muted">Training takes one to two minutes; faults are locked meanwhile.</p>
 
     <p v-if="temperatureNote" class="hint note">{{ temperatureNote }}</p>
 

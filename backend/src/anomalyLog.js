@@ -4,7 +4,9 @@
 // Actual faults are taken from the Simulation tags (FaultActive, FaultType). They serve ONLY
 // to evaluate whether an alarm matched a fault. They are never sent to the detection service.
 //
-// The rules are the same as in the test (ml/src/anomaly/evaluate.py):
+// The rules are the same as in the test (ml/src/anomaly/evaluate.py), with one difference: the test also has the same
+// operation without faults and knows which alarms the fault did not cause. A live machine has no such twin,
+// so a false alarm shortly after a repair is counted here as lingering:
 // - caught during the fault: the alarm starts between the start and end of the fault (for a spike up to 60 s after its end),
 // - after repair: the alarm starts within 60 s after the end of the fault,
 // - lingering: the alarm starts within 15 min after the end of the fault (+60 s),

@@ -2,9 +2,9 @@
 
 The data is not split randomly by windows: neighbouring windows overlap by 59 seconds,
 so almost the same data would end up in both parts and the result would look
-better than it is. Instead, 8 hours are divided into 16 continuous blocks of 30 min,
-12 go to training and 4 to setting the limits. The four blocks are chosen so that both
-parts contain all operating regimes.
+better than it is. Instead, the data is divided into continuous blocks of 30 min and about
+a quarter of them goes to setting the limits. The blocks are chosen so that both parts
+contain all operating regimes.
 """
 
 from __future__ import annotations
@@ -45,11 +45,15 @@ SPEED_BANDS = [(1, 600), (600, 1200), (1200, 1650), (1750, 10_000)]  # rpm
 MIN_BAND_SECONDS = 5 * 60
 MIN_STOP_SECONDS = 5 * 60
 MIN_HOT_HIGH_SECONDS = 10 * 60  # settled long run: above 1750 rpm and above 80 °C
+# starts required in both parts when the data contains the series of starts (block 7)
+START_KINDS = ("cold starts", "hot starts", "starts to 300", "starts to 1800")
+COLD_START, HOT_START = 30.0, 60.0  # °C at the moment of the start: below / above
+START_SETTLE_SECONDS = 30  # after this time the speed has settled at its target
 
 
 def coverage(speed: np.ndarray, temperature: np.ndarray, blocks: list[int]) -> dict[str, int]:
     """How many seconds / events of each regime are in the given blocks."""
-    result = {"stopped": 0, "run-ups": 0, "steady run at 1800": 0}
+    result = {"stopped": 0, "run-ups": 0, "steady run at 1800": 0, **{kind: 0 for kind in START_KINDS}}
     for band in SPEED_BANDS:
         result[f"speed {band[0]}–{band[1]}"] = 0
     for b in blocks:
@@ -58,12 +62,20 @@ def coverage(speed: np.ndarray, temperature: np.ndarray, blocks: list[int]) -> d
         result["stopped"] += int(np.sum(s < 1))
         result["run-ups"] += int(np.sum((s[:-1] < 1) & (s[1:] >= 1)))
         result["steady run at 1800"] += int(np.sum((s >= 1750) & (t >= 80)))
+        for i in np.where((s[:-1] < 1) & (s[1:] >= 1))[0]:
+            reached = s[min(i + START_SETTLE_SECONDS, len(s) - 1)]
+            result["cold starts"] += int(t[i] < COLD_START)
+            result["hot starts"] += int(t[i] > HOT_START)
+            result["starts to 300"] += int(abs(reached - 300) < 5)
+            result["starts to 1800"] += int(abs(reached - 1800) < 5)
         for low, high in SPEED_BANDS:
             result[f"speed {low}–{high}"] += int(np.sum((s >= low) & (s < high)))
     return result
 
 
-def coverage_ok(cov: dict[str, int]) -> bool:
+def coverage_ok(cov: dict[str, int], with_starts: bool = False) -> bool:
+    if with_starts and any(cov[kind] < 1 for kind in START_KINDS):
+        return False
     return (
         cov["stopped"] >= MIN_STOP_SECONDS
         and cov["run-ups"] >= 1
@@ -84,8 +96,10 @@ class SplitError(Exception):
     """The data cannot be split so that both parts have all regimes."""
 
 
-def choose_split(speed: np.ndarray, temperature: np.ndarray) -> Split:
-    """Chooses 4 blocks for the limits so that both parts contain all regimes.
+def choose_split(speed: np.ndarray, temperature: np.ndarray, with_starts: bool = False) -> Split:
+    """Chooses the blocks for the limits so that both parts contain all regimes.
+
+    with_starts = both parts must also contain a cold and a hot start and a start to exactly 300 and 1800 rpm.
 
     Tries the groups of four one by one (always in the same order), so the result is repeatable.
     """
@@ -100,16 +114,16 @@ def choose_split(speed: np.ndarray, temperature: np.ndarray) -> Split:
             val = [b for b in all_blocks if b % 4 == offset]
             train = [b for b in all_blocks if b % 4 != offset]
             val_cov, train_cov = coverage(speed, temperature, val), coverage(speed, temperature, train)
-            if coverage_ok(val_cov) and coverage_ok(train_cov):
+            if coverage_ok(val_cov, with_starts) and coverage_ok(train_cov, with_starts):
                 return Split(train, val, train_cov, val_cov)
         raise SplitError(f"The data cannot be split so that both parts contain all regimes (total: {coverage(speed, temperature, all_blocks)}).")
     for val in combinations(all_blocks, VALIDATION_BLOCKS):
         train = [b for b in all_blocks if b not in val]
         val_cov = coverage(speed, temperature, list(val))
-        if not coverage_ok(val_cov):
+        if not coverage_ok(val_cov, with_starts):
             continue
         train_cov = coverage(speed, temperature, train)
-        if coverage_ok(train_cov):
+        if coverage_ok(train_cov, with_starts):
             return Split(train, list(val), train_cov, val_cov)
     raise SplitError(
         "The data cannot be split so that both training and limits contain all regimes "

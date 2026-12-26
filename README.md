@@ -17,8 +17,9 @@ npm install
 | `npm test` | tests of the model, RMS, the generator and the OPC UA server (about 1 minute) |
 | `npm run overview` | overview of the values at several speeds and for each fault |
 | `npm run generate` | 8 h of operation without faults to `data/pump_seed1_8h.csv` |
+| `npm run generate:starts -- --seeds 2101,2102 --out ..\data\folder` | single healthy cold and warm starts for the test (block 7), each in its own file |
 
-Generator options: `npm run generate -- --hours 8 --seed 1 --faults --out ..\data\file.csv`. The option `--faults` turns on the "random" fault mode and adds the columns `fault_type, fault_level`.
+Generator options: `npm run generate -- --hours 8 --seed 1 --faults --out ..\data\file.csv`. The option `--faults` turns on the "random" fault mode and adds the columns `fault_type, fault_level`. The option `--starts 24` adds 24 h of healthy starts after the program (training data, block 7).
 
 Environment variables of the server: `PORT` (default 4860) and `SEED` (default 1). State after start: machine stopped, speed setpoint 1500, program off, faults "none", severity 100 %, speedup 1.
 
@@ -27,6 +28,7 @@ Code:
 - `src/model/` is the machine model without OPC UA: `pump.js` (physics, measurement, tag writes), `program.js`, `faults.js`, `vibration.js`, `random.js`
 - `src/server.js` is the OPC UA server
 - `src/dataset.js` and `src/generate.js` handle accelerated generation
+- `src/starts.js` and `src/generateStarts.js` handle healthy starts for the training and the test
 - `../shared/signal.js` computes RMS, shared by the generator and the backend
 
 ## Block 2: backend and the Machine page (`backend/`, `web/`)
@@ -97,12 +99,13 @@ uv run python -m anomaly.service
 | Command (in `ml/`) | What it does |
 | --- | --- |
 | `uv run python -m anomaly.service` | detection service: `/status`, `/train`, `/score`, `/reset` |
-| `uv run python -m anomaly.evaluate` | final test of both algorithms (block 6, seeds 909, 1010, 1111, about 2 min) |
+| `uv run python -m anomaly.evaluate` | final test of both algorithms (block 7, seeds 1212, 1313, 1414 and the starts, a few minutes) |
+| `uv run python -m anomaly.evaluate --set block6` | final test of block 6 (seeds 909, 1010, 1111) |
 | `uv run python -m anomaly.evaluate --set block3 --algorithm autoencoder` | final test of block 3 (seeds 606, 707, 808) |
-| `uv run python -m anomaly.evaluate --set dev` | evaluation on development data (seeds 501, 502, 505) |
+| `uv run python -m anomaly.evaluate --set dev` | evaluation on development data (seeds 501, 502, 505 and starts), `--set dev2` on seeds 506, 507, 508 |
 | `uv run python -m anomaly.tuning first step1 ...` | step-by-step tuning on development data, table in `data/dev/tuning.json` |
 | `uv run python -m anomaly.tuning_boosting` | tuning of gradient boosting on development data (about 1 min), table in `data/dev/tuning_boosting.json` |
-| `uv run python -m anomaly.train --csv ..\data\training\train_seed101_24h.csv` | training of the autoencoder from the command line (otherwise the Learn button), `--algorithm gradient-boosting` trains the other algorithm |
+| `uv run python -m anomaly.train --csv ..\data\training\train_seed101_24h_starts24h.csv` | training of the autoencoder from the command line (otherwise the Learn button), `--algorithm gradient-boosting` trains the other algorithm |
 | `uv run pytest` | tests of the Python part |
 
 The backend connects to the service at `http://127.0.0.1:8100` (variable `ML_URL`). The model, configuration, normalisation and limits are in `data/model/autoencoder/` (gradient boosting has its own folder, see block 6) and are loaded after a service restart.
@@ -116,13 +119,15 @@ The backend connects to the service at `http://127.0.0.1:8100` (variable `ML_URL
   - Thanks to masking the network cannot "copy" the measured value.
 - **Fluctuation** (log of the standard deviation of differences over the last 15 s) does not go to the network. It is compared directly with the healthy range: from the smallest to the largest value of the held-out part, with a margin of 1.5× on both sides.
 - **Limits:** separate for each quantity and separate for steady operation and for speed change. The regime is determined only from the measured speed in the window (a difference max − min above 50 rpm means a change).
-  - The limit is the 99.9th percentile of the deviation on the held-out part × safety margin 3. The margin was set on healthy development data.
+  - The limit is the 99.9th percentile of the deviation on the held-out part × safety margin 2.5 (3 until block 7, see there). The margin was set on development data.
   - **The score** is the largest ratio of a deviation to its limit, so the limit is 1. The shares of quantities are computed from the same ratios.
-- **Training data:** 24 h of healthy operation with seed 101, that is 48 blocks of 30 min. Every 4th block goes to the limits. Both parts contain a stop, a run-up, all speed bands and a steady run at 1800 rpm. Training has 40 passes with a fixed seed 42 and takes about 40 s, the whole "Learn" including generation about a minute.
+- **Training data:** 24 h of healthy operation and, since block 7, 24 h of healthy starts, all with seed 101, that is 96 blocks of 30 min. Every 4th block goes to the limits. Both parts contain a stop, a run-up, all speed bands, a steady run at 1800 rpm and cold and hot starts. Training has 40 passes with a fixed seed 42 and takes about 80 s, the whole "Learn" including generation about 2 minutes.
 - **The alarm** starts after 3 s above the limit and ends after 10 s below it.
 - **Z-score for comparison** computes the mean and deviation over the last 5 min. It reports when a value is more than 4 deviations away, with the same alarm delay.
 
 ### Tuning on development data (seeds 501, 502, 505)
+
+The numbers from here to the end of block 3 are from the time of block 3: 24 h of training data without the series of starts and the test without a healthy twin.
 
 Tuning went one step at a time. Training was always on seed 101, the test seeds were not used for tuning. The columns with seed 505 are faults at full severity and count only faults caught **during the fault**, with the median delay in brackets.
 
@@ -202,7 +207,7 @@ Limitations:
 
 - Bearing wear at low speed (below ~700 rpm) gives a weak signal. On development data, 2 such bearings were missed in step 3.
 - On healthy development data the worst false alarm before the margin had a ratio of 2.75. The 3× margin thus leaves only about 10 % of headroom.
-- A start straight to 1700 rpm or more, and a start of a machine that is still hot, cause a false alarm. Measured in block 6, see its limitations.
+- A start straight to 1700 rpm or more, and a start of a machine that is still hot, caused a false alarm. Fixed in block 7.
 
 ## Block 4: Anomalies page
 
@@ -232,7 +237,7 @@ The list of anomalies and actual faults is in `data/anomaly-log.json` and surviv
 
 ## Block 6: gradient boosting and the algorithm switch
 
-In the **Detector** panel on the Machine page you choose which algorithm watches the machine: **Autoencoder** (block 3, unchanged) or **Gradient boosting**. The Anomalies page shows the active one.
+In the **Detector** panel on the Machine page you choose which algorithm watches the machine: **Autoencoder** (block 3) or **Gradient boosting**. The Anomalies page shows the active one.
 
 ### How the two algorithms differ
 
@@ -271,12 +276,14 @@ Main quantity on development data (seeds 502 and 505, faults caught during the f
 
 ### Learn and saved models
 
-- Learn trains only the chosen algorithm. Including the generation of data it took 40 s for gradient boosting and 71 s for the autoencoder. The switch is locked during training.
+- Learn trains only the chosen algorithm. How long it takes is in block 7. The switch is locked during training.
 - The models are in `data/model/autoencoder/` and `data/model/gradient-boosting/`. A model saved directly in `data/model/` by an earlier version is moved to the autoencoder folder.
 - The choice is saved in `data/detector-settings.json`, so it is the same in all windows and survives a restart.
 - The limit of temperature is set from four splits of the training data, each quarter held out in turn. After 15 minutes of history are taken off, a single held-out quarter contained no cold start.
 
 ### Tuning on development data (seeds 501, 502, 505)
+
+The numbers in this table and in the final test below are from the time of block 6, before the changes of block 7.
 
 The safety margin of the limits is the smallest one without a false alarm on healthy data (501). The columns are the same as in block 3.
 
@@ -296,6 +303,8 @@ The safety margin of the limits is the smallest one without a false alarm on hea
 Temperature as an input brought nothing: the results are nearly the same and the error on held-out data is slightly larger (current 0.042 versus 0.034). The variant without it was chosen, because a temperature fault then cannot affect the other four estimates.
 
 ### Final test (seeds 909, 1010, 1111, run once)
+
+> **Correction (block 7): the original numbers of false alarms were too low.** See "Recalculated with the healthy twin" below. The tables here are the original ones.
 
 New seeds for both algorithms, 8 hours each, the rules of block 3. The models and limits were fixed before the test and were not changed after it.
 
@@ -337,7 +346,26 @@ New seeds for both algorithms, 8 hours each, the rules of block 3. The models an
 
 "Covered" = the alarm from the previous fault was still on when the fault started.
 
-What it means:
+**Recalculated with the healthy twin (block 7), the same models and the same data:**
+
+| | autoencoder: original | recalculated | gradient boosting: original | recalculated | z-score: original | recalculated |
+| --- | --- | --- | --- | --- | --- | --- |
+| false alarms on healthy data (909) | 1 | 1 | 2 | 2 | 26 | 26 |
+| alarms marked as lingering (1010 and 1111) | 4 | 0 | 3 | 0 | 32 | 0 |
+| false alarms in the data with faults | 0 | 4 | 0 | 3 | 1 | 62 |
+| **false alarms in 24 h without faults** | not measured | **6** | not measured | **6** | not measured | **92** |
+| per hour | 0.13 (from 8 h) | 0.25 | 0.25 (from 8 h) | 0.25 | 3.26 (from 8 h) | 3.84 |
+| faults caught, running | 73 of 73 | 73 of 73 | 71 of 73 | 71 of 73 | 36 of 73 | 20 of 73 |
+| faults caught, stopped | 12 of 18 | 12 of 18 | 10 of 18 | 10 of 18 | 4 of 18 | 1 of 18 |
+
+Why they differ:
+
+- The original rule called every alarm within 15 min after a repair "lingering". The same operation without faults shows that **all of these alarms of both algorithms come on a healthy machine too**, mostly at a start or a speed change. They were false alarms.
+- The original test counted false alarms per hour only on the 8 h of healthy data. The healthy twins add another 16 h, including false alarms that a running fault had covered.
+- Many faults "caught" by z-score were alarms that it raises at that moment without a fault as well.
+- The goal of at most one false alarm per hour was met even after the correction. The faults caught by the two algorithms did not change.
+
+What the original test showed:
 
 - Both algorithms meet the goal of at most one false alarm per hour. On a running machine neither missed a fault that it could have reported separately.
 - Gradient boosting was a few seconds faster with bearing wear and clogged intake. The autoencoder caught two more bearings on a stopped machine.
@@ -346,6 +374,8 @@ What it means:
 - The three false alarms on healthy data: the autoencoder at a warm start (see the limitations), gradient boosting once in vibration during a slow slowdown around 350 rpm and once in current on a stopped machine.
 
 ### Limitations
+
+The first two were fixed in block 7. The description stays as it was measured in block 6.
 
 - **A start straight to 1700 rpm or more causes a false alarm with both algorithms.** Measured on a healthy machine with 10 seeds for each speed. The machine had been standing for 18 min at 22 °C:
 
@@ -364,6 +394,135 @@ What it means:
 - **The autoencoder raises a false alarm at a warm start.** After 25 min at 1500 rpm, a 2-minute stop and a new start, it happened in 10 of 10 cases (score around 6, in temperature). Most likely it is because it sees only the last minute and does not know how long the machine ran before. The one false alarm in the final test is the same case. Gradient boosting had 0 of 10 in the same situation at 1500 and 1600 rpm.
 - The 3× margin of gradient boosting was set on 8 hours of healthy data. On further healthy data (the cold starts above) it raised two false alarms outside the run-up: speed at a steady 1750 rpm and current on a stopped machine.
 - Gradient boosting does not watch the value of temperature for the first 16 minutes after a start of the backend or an outage.
+
+## Block 7: false alarms at starts
+
+Goal: no false alarm at a cold or a warm start to 300–1800 rpm with either algorithm, without making fault detection worse. "Before" below means the models of block 6.
+
+### Causes (measured on 184 healthy starts)
+
+- **Start to 1700 rpm or more, both algorithms:** pressure and vibration fluctuate more in the first 2 s of the run-up than the healthy range allowed. The part of the data that sets the range contained only two starts, to 869 and 917 rpm.
+- **Warm start, autoencoder:** the hottest start it had learned was at 38 °C. Starts of a machine at 45 °C and more to speeds up to 1500 rpm always caused an alarm, because the network expected a colder machine.
+- **Start to 300 rpm, gradient boosting:** the alarm came about 62 s after the start. The window was already measured by the strict limit of steady operation, although its 10 s averages still contained the run-up.
+
+### What changed
+
+- **Training data:** after the 24 h of the operating program there are another **24 h of cold, warm and hot starts** (`simulator/src/starts.js`, 72 starts). In every 14 starts of each kind there is one to exactly 300 and one to exactly 1800 rpm. The operating program itself is unchanged, so older data can be generated again.
+- **Split:** the training part and the part for the limits must both contain a cold and a hot start and a start to 300 and to 1800 rpm.
+- **Gradient boosting:**
+  - the regime (steady operation / speed change) is taken from the last **70 s** instead of 60 s. On its own this reduced the alarms at starts to 300 rpm from 19 to 1 of 28 and did not change the detection of faults;
+  - at least **200 samples in a leaf** of a tree instead of 20. With 20, the estimate of current at a steady 300 rpm rested on a few random values and raised false alarms.
+- **Autoencoder:** the safety margin of the limits is **2.5** instead of 3.
+- Separate fluctuation ranges for speed change were tried too. They changed nothing, because the highest fluctuation already came from speed changes.
+
+### The test with a healthy twin
+
+- For each run with faults, the test generates the same run without faults: the same seed, speed, load and noise. **An alarm that the healthy twin raises too is false**, even when it comes during a fault or shortly after a repair. It neither catches a fault nor counts as lingering.
+- False alarms per hour are counted on the healthy run and all the twins, together 24 h.
+- New separate test of healthy starts: cold after 20 min of standing, warm after 30 min at 900, 1500 or 1800 rpm and a pause of 1, 2, 8 or 20 min.
+- The web has no twin, because a live machine has none. "Lingering after repair" in the anomaly list is therefore only an estimate.
+
+### Tuning on development data
+
+Seeds 501, 502, 505 and new 506, 507 and 508 (48 h without faults including the twins, 40 h with faults) and the starts with seeds 2101 to 2104. Delays are medians on a running machine.
+
+| | autoencoder before | **autoencoder** | gradient boosting before | **gradient boosting** |
+| --- | --- | --- | --- | --- |
+| healthy starts with a false alarm | 73 of 184 | **0 of 184** | 50 of 184 | **0 of 184** |
+| false alarms in 48 h | 3 | 1 | 10 | 0 |
+| sensor spike | 50 of 50 | 50 of 50 | 50 of 50 | 50 of 50 |
+| bearing wear | 53 of 57 (32 s) | 53 of 57 (35 s) | 53 of 57 (28 s) | 54 of 57 (30 s) |
+| clogged intake | 33 of 39 (33 s) | 33 of 39 (38 s) | 32 of 39 (27 s) | 33 of 39 (27 s) |
+| frozen sensor | 70 of 71 | 71 of 71 | 69 of 71 | 70 of 71 |
+
+The series of starts and both new settings were chosen from several attempts on this data, so these numbers look better than they would on new data. The final test below is the fair comparison.
+
+### How much the training of the autoencoder depends on chance
+
+The training starts from random weights given by a seed. Three trainings on the same data, 440 different healthy starts:
+
+| seed of the training | margin | starts with a false alarm | false alarms in 48 h | bearing wear | median delay, bearing wear / clogged intake |
+| --- | --- | --- | --- | --- | --- |
+| **42 (used)** | **2.5** | 0 of 440 | 1 | 53 of 57 | 35 s / 38 s |
+| 43 | 2.5 | 0 of 440 | 2 | 54 of 57 | 29 s / 30 s |
+| 44 | 2.5 | 0 of 440 | 1 | 54 of 57 | 31 s / 30 s |
+| 42 | 2 | 2 of 440 | 1 | 54 of 57 | |
+| 43 | 2 | 3 of 440 | 5 | 54 of 57 | |
+| 44 | 2 | 0 of 440 | 2 | 55 of 57 | |
+| 42 | 3 | 0 of 440 | 1 | 52 of 57 | |
+| 43 | 3 | 0 of 440 | 0 | 54 of 57 | |
+| 44 | 3 | 0 of 440 | 1 | 53 of 57 | |
+
+- The other faults came out the same in all nine cases: sensor spike 50 of 50, clogged intake 33 of 39, frozen sensor 71 of 71.
+- The delay differs by up to 8 s only because of the seed.
+- The margin 2.5 was chosen because all three trainings meet the conditions with it. **The seed was not chosen by the result**: 42 has been used since block 3 and it is the slowest of the three.
+
+### Final test (seeds 1212, 1313, 1414, starts 3101 to 3110, run once)
+
+All settings were fixed before the test and nothing was changed after it. The models of block 6 were evaluated on the same data.
+
+| | autoencoder before | **autoencoder** | gradient boosting before | **gradient boosting** | z-score |
+| --- | --- | --- | --- | --- | --- |
+| cold starts with a false alarm | 20 of 100 | **0 of 100** | 27 of 100 | **0 of 100** | – |
+| warm starts with a false alarm | 66 of 144 | **0 of 144** | 41 of 144 | **0 of 144** | – |
+| false alarms in 24 h without faults | 5 | **0** | 3 | **0** | 96 |
+| per hour | 0.21 | **0.00** | 0.13 | **0.00** | 4.01 |
+| faults on a running machine | 70 of 71 | 71 of 71 | 69 of 71 (1 covered) | 70 of 71 (1 covered) | 27 of 71 |
+| faults on a stopped machine | 13 of 17 | 13 of 17 | 12 of 17 | 12 of 17 | 5 of 17 |
+
+Faults on a running machine, caught during the fault (median delay):
+
+| fault | severity | autoencoder before | autoencoder | gradient boosting before | gradient boosting |
+| --- | --- | --- | --- | --- | --- |
+| sensor spike | 50–100 % | 4 of 4 (2 s) | 4 of 4 (2 s) | 4 of 4 (2 s) | 4 of 4 (2 s) |
+| bearing wear | 50–100 % | 6 of 7 (51 s) | 7 of 7 (57 s) | 7 of 7 (44 s) | 7 of 7 (44 s) |
+| clogged intake | 50–100 % | 13 of 13 (33 s) | 13 of 13 (42 s) | 13 of 13 (23 s) | 13 of 13 (24 s) |
+| frozen sensor | 50–100 % | 9 of 9 (14 s) | 9 of 9 (14 s) | 9 of 9 (14 s) | 9 of 9 (14 s) |
+| sensor spike | 100 % | 13 of 13 (2 s) | 13 of 13 (2 s) | 12 of 13 (2 s) | 12 of 13 (2 s) |
+| bearing wear | 100 % | 9 of 9 (31 s) | 9 of 9 (33 s) | 8 of 9 (24 s) | 9 of 9 (28 s) |
+| clogged intake | 100 % | 10 of 10 (30 s) | 10 of 10 (33 s) | 10 of 10 (27 s) | 10 of 10 (27 s) |
+| frozen sensor | 100 % | 6 of 6 (14 s) | 6 of 6 (14 s) | 6 of 6 (14 s) | 6 of 6 (14 s) |
+
+What it means:
+
+- **The goal is met on new data** for both algorithms: no false alarm at 244 starts and none in 24 h of operation without faults. No type of fault was caught less often than before.
+- The price is a slower report by the autoencoder: up to 9 s in the median (clogged intake at 50–100 %).
+- The faults missed on a stopped machine are 4 of 6 clogged intakes, which cannot be recognised without flow, and with gradient boosting also the only bearing.
+- Zero false alarms in 24 h does not mean there will never be one. The highest score at a healthy start was 1.01 with the autoencoder, so it touched the limit for a moment, but an alarm needs 3 s in a row. With gradient boosting it was 0.91. Some warm starts outside this test come closer to an alarm, see the limitations.
+
+### Learn
+
+Measured from the click to "Trained", with no other training running:
+
+| | generating 48 h of data | training and saving | Learn in total |
+| --- | --- | --- | --- |
+| autoencoder | 44 s | 81 s | **125 s** |
+| gradient boosting | 44 s | 16 s | **61 s** |
+
+Evaluating one second takes 3 ms with the autoencoder and 37 ms with gradient boosting.
+
+### Check in the browser
+
+A cold start to 1500 rpm, turning off, a 2-minute pause, a warm start and then bearing wear at full severity with a speedup of 10000:
+
+| | autoencoder | gradient boosting |
+| --- | --- | --- |
+| cold start | no alarm | no alarm |
+| warm start | no alarm, the score was briefly above the limit (1.38) | no alarm |
+| bearing wear | alarm after 44 s | alarm after 37 s |
+| sentence | "vibration is higher than expected for the speed" | "vibration is higher than expected for the speed" |
+
+Gradient boosting was checked in two runs. In the first one, with the temperature estimate available, both starts were without an alarm, but the test script did not set the speedup, so the bearing hardly developed and was not reported. The bearing was caught in the second, shorter run, before the temperature estimate was available.
+
+### Limitations
+
+- **A pause shorter than 1 minute is neither in the training data nor in the test.** A false alarm may come when the machine is turned on again so soon. The stop and the start then fit into one 60 s window, which neither algorithm has seen. The shortest pause in the operating program is 2 minutes.
+- **The autoencoder has little headroom at a warm start to 1500 rpm or more after a pause of 2 to 3 minutes.** Found in the browser check after the final test, nothing was changed because of it:
+  - After 10 min at 1500 rpm and a 2-minute pause, the score rose above the limit about 53 s after the start in all 48 repetitions (temperature, up to 1.43), always for 1 to 2 s. An alarm needs 3 s, so none was raised. The chart shows a short peak.
+  - In 336 warm starts (3 to 20 min at 1500 rpm, pause 2 to 8 min, start to 600, 1000, 1500 or 1800 rpm) there was no alarm. The score was above the limit in 49 of them, for 2 s at most, only at starts to 1500 and 1800 rpm after 2 or 3 min.
+  - After a pause of 5 min or more the highest score was 0.72. Gradient boosting never crossed the limit in any of these starts, its highest score was 0.74.
+- The result depends on which starts are in the training data. Some of the tried series still gave false alarms at 300 or 1800 rpm. After a change of the simulator or of the program the starts have to be checked again.
+- Everything was measured on the simulator. A real machine will have starts that this data does not contain.
 
 ## Starting the whole demo
 
@@ -427,19 +586,19 @@ Then open http://localhost:5180/#/machine and http://localhost:5180/#/anomalies 
 
 ## 5-minute demo scenario
 
-**Preparation before the audience arrives (about 2 minutes, with training of both algorithms about 5):**
+**Preparation before the audience arrives (about 2 minutes, with training of both algorithms about 6):**
 
 1. Start all four parts with `.\start.ps1` (see Starting the whole demo).
 2. Open two windows side by side: **Machine** (`/#/machine`) on the left, **Anomalies** (`/#/anomalies`) on the right.
 3. On the Anomalies page click **New demo**, so that the list is empty.
-4. In the Detector panel choose **Gradient boosting** and, if it shows "Not trained", click **Learn** (about 40 s). Then do the same with **Autoencoder** (about 70 s) and leave it chosen.
-5. On the Machine page set the **speed setpoint to 1500**, click **Set** and then **Turn on**. Do not start straight to 1700 rpm or more, it causes a false alarm (see the limitations in block 6). A fixed speed is safer for the demo than the operating program, which may stop the machine right during a fault.
+4. In the Detector panel choose **Gradient boosting** and, if it shows "Not trained", click **Learn** (about 1 minute). Then do the same with **Autoencoder** (about 2 minutes) and leave it chosen.
+5. On the Machine page set the **speed setpoint to 1500**, click **Set** and then **Turn on**. A fixed speed is safer for the demo than the operating program, which may stop the machine right during a fault.
 6. In Faults choose **Manual** and set the **speedup to 10000**. Bearing wear then develops fully in 2 minutes instead of 14 days.
 
 | time | where | what to do and say |
 | --- | --- | --- |
 | 0:00 | Machine | Every second the pump simulator sends speed, pressure, current, temperature and 2048 vibration samples. The charts show the last 30 minutes. |
-| 0:30 | Anomalies | **Normal operation**, score around 0.3, deep below the limit 1. The algorithm is **Autoencoder**, a neural network trained on 24 h of healthy operation. In the charts "Measured and estimated" the estimate follows the measurement. The network works out each quantity from the others, without seeing the quantity itself. |
+| 0:30 | Anomalies | **Normal operation**, score around 0.3, deep below the limit 1. The algorithm is **Autoencoder**, a neural network trained on 48 h of healthy operation, half of it cold and warm starts. In the charts "Measured and estimated" the estimate follows the measurement. The network works out each quantity from the others, without seeing the quantity itself. |
 | 1:00 | Machine | **Bearing wear**. In ~40 s the score crosses the limit. State: **Anomaly** and the sentence "vibration is higher than expected for the speed". In the RMS chart the measurement moves away from the estimate. |
 | 1:45 | Machine | **Repair**. The alarm lingers for a while (30 to 60 s), because the fault is still in the 60 s window. In the list: "real fault: bearing wear, delay ~40 s". |
 | 2:20 | Machine | Once the Anomalies page shows **Normal operation**, **Frozen sensor**. After about 15 s: "temperature stopped fluctuating". The timeline shows whether z-score reported anything. |
@@ -449,19 +608,19 @@ Then open http://localhost:5180/#/machine and http://localhost:5180/#/anomalies 
 | 4:00 | Machine | **Repair**. The comparison now counts only the time since gradient boosting became active. |
 | 4:30 | Anomalies | Turn off **Show actual fault**. The truth from the simulator disappears, so the page looks as it would for a real machine, where we do not know the truth in advance. |
 
-To train live, click **Learn** after the introduction. It generates 24 h of healthy operation and locks the faults meanwhile. It adds about 40 s with gradient boosting and 70 s with the autoencoder.
+To train live, click **Learn** after the introduction. It generates 48 h of healthy operation and locks the faults meanwhile. It adds about 1 minute with gradient boosting and 2 minutes with the autoencoder.
 
 If there is time left, show a **Clogged intake**: the alarm comes within a few seconds, with the sentences "vibration is higher than expected for the speed" and "pressure is lower than expected for the speed". A **Sensor spike** is reported in 2 to 3 s.
 
 Tips:
 
-- Do not turn the machine off and on again during the demo. The autoencoder reports a false alarm when a hot machine starts.
+- **After turning the machine off, turn it on again after 2 minutes at the earliest.** Both algorithms have learned a warm start, but not a pause shorter than 1 minute, which may cause a false alarm. With the autoencoder a short peak in the score may be seen about a minute after the start. A pause of 5 minutes avoids it.
 - For the first 16 minutes gradient boosting shows "Temperature estimate available in N min". The demo works without it. To have it ready, start everything 16 minutes ahead.
 - Trigger another fault only once the Anomalies page shows **Normal operation**. Otherwise the previous alarm covers it and it is not counted in the success rate.
 - The description of the deviation says how the data differs from the learned normal, not what the fault is.
 - Between demos **New demo** is enough. The old list stays saved in `data/`.
 
-The scenario including the switch was run completely in the browser at 1500 rpm with a speedup of 10000. Without talking it takes 3 min 40 s:
+The scenario including the switch was run completely in the browser in block 6 (with the models of that time) at 1500 rpm with a speedup of 10000. Without talking it takes 3 min 40 s:
 
 | step | algorithm | reported after | description on the page | back to Normal operation after repair |
 | --- | --- | --- | --- | --- |

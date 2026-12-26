@@ -28,9 +28,9 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 
 from . import data
 from .algorithms import BOOSTING, LOAD_SECONDS
-from .config import BOOSTING_DEFAULT
+from .config import BOOSTING_DEFAULT, REGIME_SPEED_RANGE
 from .features import QUANTITIES, WINDOW, Normalizer, inverse_transform, make_windows, transform, transform_one, volatility
-from .scoring import SPEED, TEMPERATURE, Analysis, fit_volatility_band, volatility_ratio, window_regime
+from .scoring import SPEED, TEMPERATURE, Analysis, fit_volatility_band, volatility_ratio
 
 TRAIN_SEED = 42
 N_Q = len(QUANTITIES)
@@ -149,6 +149,20 @@ def window_errors(differences: np.ndarray, minimum: int) -> np.ndarray:
     return np.where(count >= minimum, total / np.maximum(count, 1), np.nan)
 
 
+def speed_regime(speed: np.ndarray, rows: int, seconds: int) -> np.ndarray:
+    """Regime of the 60 s windows in the last `rows` seconds: 0 = steady operation, 1 = speed change.
+
+    The speed is watched over the last `seconds`. It is more than 60, because the 10 s averages of the oldest
+    estimate in the window look further back. With 60 s, the end of a run-up was measured by the strict limit
+    of steady operation. With a shorter history (just after monitoring starts) the available part is used.
+    """
+    before = min(len(speed) - rows, seconds - WINDOW)  # seconds available before the first window
+    tail = np.asarray(speed, dtype=np.float64)[len(speed) - rows - before:]
+    padded = np.concatenate([np.full(seconds - WINDOW - before, np.nan), tail])  # NaN = not available
+    windows = np.lib.stride_tricks.sliding_window_view(padded, seconds)
+    return ((np.nanmax(windows, axis=1) - np.nanmin(windows, axis=1)) > REGIME_SPEED_RANGE).astype(np.int64)
+
+
 def analyze(trained: BoostingModel, values: dict[str, np.ndarray], last_only: bool = False) -> Analysis:
     """The same result as scoring.analyze. last_only = just the newest window, with estimated values (live service).
 
@@ -159,7 +173,8 @@ def analyze(trained: BoostingModel, values: dict[str, np.ndarray], last_only: bo
     recent = {name: np.asarray(values[name], dtype=np.float64)[-n_rows:] for name in QUANTITIES}
     windows = make_windows(transform(recent))
     vols = volatility(windows)
-    regime = window_regime(windows)
+    # a model from block 6 has no regime_seconds, its limits were set with 60 s
+    regime = speed_regime(values["speed"], n_rows, trained.config.get("regime_seconds", WINDOW))
     n = len(windows)
 
     E = np.empty((n, N_Q))
@@ -221,7 +236,7 @@ def _fit_model(target: str, pieces: list[dict], normalizer: Normalizer, config: 
     return model.fit(np.concatenate(xs), np.concatenate(ys)), int(sum(len(x) for x in xs))
 
 
-def _held_out(model, target: str, pieces: list[dict], normalizer: Normalizer, names: list[str]):
+def _held_out(model, target: str, pieces: list[dict], normalizer: Normalizer, names: list[str], regime_seconds: int):
     """Deviations of complete windows (all 60 s estimated) in the held-out pieces, and their regime."""
     errors, regimes = [], []
     for piece in pieces:
@@ -229,7 +244,7 @@ def _held_out(model, target: str, pieces: list[dict], normalizer: Normalizer, na
         e = window_errors(diff, WINDOW)
         ready = ~np.isnan(e)
         errors.append(e[ready])
-        regimes.append(window_regime(make_windows(transform(piece)))[ready])
+        regimes.append(speed_regime(piece["speed"], len(piece["speed"]), regime_seconds)[ready])
     return np.concatenate(errors), np.concatenate(regimes)
 
 
@@ -244,7 +259,7 @@ def train_from_csv(csv_path, config: dict = BOOSTING_DEFAULT, progress=lambda ph
     progress("data", 0.0, "Loading data")
     values = data.only_quantities(data.load_csv(csv_path))
     # the same split and normalisation as the autoencoder
-    split = data.choose_split(values["speed"], values["temperature"])
+    split = data.choose_split(values["speed"], values["temperature"], with_starts=config["training_start_hours"] > 0)
     train_starts = data.window_starts(split.train_blocks)
     windows = make_windows(transform(values))
     normalizer = Normalizer.fit(windows[train_starts], volatility(windows)[train_starts])
@@ -265,7 +280,7 @@ def train_from_csv(csv_path, config: dict = BOOSTING_DEFAULT, progress=lambda ph
         step(f"Training: model of {name}")
         models[name], rows[name] = _fit_model(name, train_pieces, normalizer, config, inputs[name])
         if name != "temperature":
-            errors[name] = _held_out(models[name], name, val_pieces, normalizer, inputs[name])
+            errors[name] = _held_out(models[name], name, val_pieces, normalizer, inputs[name], config["regime_seconds"])
 
     # Limit of temperature: after 15 min of history are taken off, one held-out quarter has no cold start.
     # Each quarter is therefore held out in turn and measured by a model that has not seen it.
@@ -277,7 +292,7 @@ def train_from_csv(csv_path, config: dict = BOOSTING_DEFAULT, progress=lambda ph
             model = models["temperature"]
         else:
             model, _ = _fit_model("temperature", data.block_pieces(values, train_blocks), normalizer, config, inputs["temperature"])
-        parts.append(_held_out(model, "temperature", data.block_pieces(values, held_blocks), normalizer, inputs["temperature"]))
+        parts.append(_held_out(model, "temperature", data.block_pieces(values, held_blocks), normalizer, inputs["temperature"], config["regime_seconds"]))
     errors["temperature"] = tuple(np.concatenate(p) for p in zip(*parts))
 
     progress("threshold", 1.0, "Setting the limits")

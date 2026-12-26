@@ -18,7 +18,7 @@ from anomaly.scoring import model_sizes
 from anomaly.service import create_app
 
 GENERATOR = storage.PROJECT_ROOT / "simulator" / "src" / "generate.js"
-CONFIG = {**BOOSTING_DEFAULT, "trees": 20}  # small models are enough for these tests
+CONFIG = {**BOOSTING_DEFAULT, "trees": 20, "training_start_hours": 0}  # small models without the series of starts are enough for these tests
 T = QUANTITIES.index("temperature")
 
 
@@ -97,6 +97,17 @@ def test_order_changes_neither_the_score_nor_the_shares(values, trained, tmp_pat
             assert reply["order"][0] != "speed"
         else:
             assert reply["order"] == sorted(QUANTITIES, key=lambda n: -ratios[n])
+
+
+def test_regime_looks_70_seconds_back():
+    speed = np.concatenate([np.full(200, 0.0), np.full(200, 300.0)])  # the change is between seconds 199 and 200
+    whole = boosting.speed_regime(speed, len(speed), 70)  # item i belongs to the window ending at second i + 59
+    assert len(whole) == len(speed) - 59
+    changing = np.where(whole == 1)[0] + 59
+    assert (changing.min(), changing.max()) == (200, 268)  # the last 70 s still contain second 199
+    assert np.where(boosting.speed_regime(speed, len(speed), 60) == 1)[0].max() + 59 == 258
+    for end in (60, 65, 210, 262, 269, 400):  # the live service sees only the newest window
+        assert boosting.speed_regime(speed[:end], 60, 70).tolist() == [whole[end - 60]]
 
 
 def test_temperature_counts_only_from_a_complete_minute_of_estimates(values, trained):

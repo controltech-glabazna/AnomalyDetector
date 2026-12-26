@@ -12,6 +12,7 @@ The demo should show the whole story: **train the network → watch a healthy ma
 | 4 | Anomalies page | Vue | `web/` |
 | 5 | everything in English | | all |
 | 6 | gradient boosting and the algorithm switch | Python (scikit-learn), Node.js, Vue | `ml/`, `backend/`, `web/` |
+| 7 | false alarms at starts | Node.js, Python | `simulator/`, `ml/`, `backend/` |
 
 Data flow:
 
@@ -71,7 +72,7 @@ Turning a fault off means a repaired machine. The temperature then returns gradu
 
 ### Operating program
 
-The same program is used for training and for monitoring. It must contain everything that is normal: various speeds from low up to 1800, run-ups, slow and fast changes, a long run at 1800 rpm (at least 25 minutes, so that the temperature settles, about 88 °C), stops with a cool-down and cold starts. It is random, but repeatable by seed.
+The same program is used for training and for monitoring. For training, a separate series of healthy starts is added after it (block 7), the program itself does not change. It must contain everything that is normal: various speeds from low up to 1800, run-ups, slow and fast changes, a long run at 1800 rpm (at least 25 minutes, so that the temperature settles, about 88 °C), stops with a cool-down and cold starts. It is random, but repeatable by seed.
 
 ### Accelerated generation
 
@@ -149,7 +150,7 @@ A Python service (FastAPI, PyTorch, CPU only). The autoencoder learns exclusivel
 The "Learn" button starts a procedure run by the backend:
 
 1. Turns faults off and locks them.
-2. Starts accelerated generation of 8 hours of data.
+2. Starts accelerated generation of the training data (24 h of the operating program and 24 h of starts, see block 7).
 3. The network learns on the training part.
 4. The anomaly limit is set on the held-out part.
 5. The model, normalisation and limit are saved to `data/`.
@@ -183,12 +184,12 @@ Goal: all four faults at full severity caught and at most one false alarm per ho
 - Pressure, current and RMS go to the network as `log(x + c)`, where c is above the sensor noise (0.1 bar, 0.5 A, 0.1 mm/s). Normalisation: (value − mean) / standard deviation, from the training part only.
 - **Masking (masked autoencoder):** during training one quantity is hidden at random and the network works it out from the others. The input also says what is hidden. In monitoring each of the five is hidden in turn. For temperature the first 15 s of the window stay visible.
 - **Fluctuation** (log of the standard deviation of differences over the last 15 s, bounded from below) is not evaluated by the network but directly against the healthy range: from the smallest to the largest value of the held-out part, with a margin of 1.5×.
-- **Limits** are separate for each quantity and for steady operation / speed change (the regime is taken only from the measured speed in the window, difference max − min above 50 rpm). Limit = 99.9th percentile × safety margin 3 (the margin was set on healthy development data). Score = the largest ratio of a deviation to its limit, the limit is 1. The shares of quantities come from the same ratios.
-- Training data: 24 h, seed 101, blocks of 30 min, every 4th for the limits; both parts must contain a stop, a run-up, all speed bands and a steady run at 1800. Training has a fixed seed 42.
+- **Limits** are separate for each quantity and for steady operation / speed change (the regime is taken only from the measured speed in the window, difference max − min above 50 rpm). Limit = 99.9th percentile × safety margin 3 (the margin was set on healthy development data; 2.5 since block 7). Score = the largest ratio of a deviation to its limit, the limit is 1. The shares of quantities come from the same ratios.
+- Training data: 24 h, seed 101 (block 7 adds 24 h of starts), blocks of 30 min, every 4th for the limits; both parts must contain a stop, a run-up, all speed bands and a steady run at 1800. Training has a fixed seed 42.
 - An alarm starts after 3 s above the limit and ends after 10 s below it. Z-score: sliding window of 5 min, limit of 4 deviations, the same alarm delay.
 - A window goes to the network only if it has 60 consecutive records (1 s apart) without filled-in values, otherwise "Collecting data".
 - Tuning only on development data (seeds 501 healthy operation, 502 severity 50 to 100 %, 505 full severity), one step at a time, results in a table in the README.
-- Final test once on new seeds: 606 healthy operation, 707 severity 50 to 100 %, 808 full severity (the generator has the option `--fault-severity`). Seeds 202, 303 and 404 from the first version have already been used for decisions. Results separately while running and while stopped, with counts. Caught = the alarm starts during the fault (for a spike up to 60 s after its end). Faults reported only after repair, and alarms that only linger within 15 min after a repair, are listed separately.
+- Final test once on new seeds: 606 healthy operation, 707 severity 50 to 100 %, 808 full severity (the generator has the option `--fault-severity`). Seeds 202, 303 and 404 from the first version have already been used for decisions. Results separately while running and while stopped, with counts. Caught = the alarm starts during the fault (for a spike up to 60 s after its end). Faults reported only after repair, and alarms that only linger within 15 min after a repair, are listed separately. The rules were made stricter in block 7 (healthy twin).
 
 ### Done when
 
@@ -215,7 +216,7 @@ Clarifications (decided while building block 4):
 - The score chart has a logarithmic axis (default 0.1 to 10, expands upwards), the limit 1 as a dashed line and shaded periods with an alarm. Below it is a timeline: Detector, Z-score and Fault (the truth from the simulator, the detector does not see it).
 - For each quantity one chart shows the measured value and the estimate (from masking).
 - The description of a deviation is a sentence about what it concerns (e.g. "vibration is higher than expected for the speed", "temperature stopped fluctuating"), not an identification of the fault.
-- The anomaly list is in `data/anomaly-log.json` together with the actual faults. Outcome of an alarm: real fault (with the delay), after repair, lingering after repair, false alarm (the same rules as the test).
+- The anomaly list is in `data/anomaly-log.json` together with the actual faults. Outcome of an alarm: real fault (with the delay), after repair, lingering after repair, false alarm (the same rules as the test, but without the healthy twin of block 7, which a live machine does not have).
 - Comparison with z-score: alarms by outcome, faults caught "x of n", median delay. A fault that is still running and not reported enters "x of n" only 60 s after its end, or as soon as the detector catches it. A fault that starts during an already running alarm is covered and not counted in the success rate.
 - The switch "Show actual fault" (on by default, remembered by each window separately) hides the Fault row, the Outcome column and the comparison panel.
 - The "New demo" button, with a confirmation, clears the anomaly list, the comparison and the detector charts. The old file is not deleted, it is renamed to `anomaly-log-YYYYMMDD-HHMMSS.json`. The trained model stays.
@@ -228,7 +229,7 @@ Clarifications (decided while building block 4):
 
 ## 6. Block 6: gradient boosting and the algorithm switch
 
-The user chooses on the web which algorithm watches the machine: **Autoencoder** (block 3, unchanged) or **Gradient boosting**. The web receives the same kind of result from both.
+The user chooses on the web which algorithm watches the machine: **Autoencoder** (block 3) or **Gradient boosting**. The web receives the same kind of result from both.
 
 ### Gradient boosting
 
@@ -237,7 +238,7 @@ The user chooses on the web which algorithm watches the machine: **Autoencoder**
 - Inputs: the other quantities now and their average over the last 10 s, plus the change of speed over 10 s (not for the speed model). Temperature also gets the average speed and the average of the squared current over 1, 5 and 15 min. The models of speed, pressure, current and RMS do not get temperature (chosen on development data, the results were similar).
 - The speed model does not get RMS either. With it, a worn bearing was often described as a wrong speed.
 - **Main quantity** and the order of the sentences: by the ratio to the limit, but speed over the limit goes behind the other quantities over the limit. Speed is the main quantity only when it is over the limit alone, because its model works from pressure and current and a fault in them makes it look wrong too. The score, the alarms and the shares do not change. The autoencoder keeps the plain order by ratio.
-- Shared with the autoencoder: transformation and normalisation, error over 60 s, limits per quantity and regime, fluctuation check, score, alarm delay, training data (24 h, seed 101) and its split.
+- Shared with the autoencoder: transformation and normalisation, error over 60 s, limits per quantity and regime, fluctuation check, score, alarm delay, training data (seed 101) and its split. The regime is taken from 70 s since block 7.
 - Safety margin of the limits: the smallest of 1, 1.5, 2, 3 and 4 without a false alarm on healthy development data (seed 501). It is never raised above 4. The result is 3.
 - **Limit of temperature:** set from four splits. Each quarter of the blocks is held out in turn and measured by a model that has not seen it. Monitoring uses the model trained on the same blocks as the other quantities.
 - No input crosses the boundary between the training and the limit-setting part, and rows without the full history are not used for training.
@@ -267,7 +268,7 @@ The user chooses on the web which algorithm watches the machine: **Autoencoder**
 
 - Development data: seeds 501, 502 and 505. The autoencoder is not tuned.
 - Final test once for both algorithms and z-score: seeds 909 (healthy operation), 1010 (severity 50 to 100 %) and 1111 (full severity), 8 h each, the same rules as in block 3. Results are in the README.
-- Known false alarms are not fixed in this version, they are described in the README: a start straight to 1700 rpm or more (both algorithms) and a warm start (autoencoder). The demo therefore starts at 1500 rpm.
+- Known false alarms were not fixed in this block: a start straight to 1700 rpm or more (both algorithms) and a warm start (autoencoder). See block 7.
 
 ### Done when
 
@@ -277,7 +278,36 @@ The user chooses on the web which algorithm watches the machine: **Autoencoder**
 - [x] the final test is done once and both results are in the README side by side
 - [x] the README explains in a few plain sentences how the two algorithms differ, and the 5-minute demo scenario includes the switch
 
-## 7. What is not in the first version
+## 7. Block 7: false alarms at starts
+
+Goal: no false alarm at a cold or a warm start to 300–1800 rpm with either algorithm, without making fault detection worse.
+
+### Training
+
+- After the 24 h of the operating program (seed 101, unchanged) the training data contains a separate series of **24 h of healthy starts**: repeated blocks of cold, warm and hot starts. Targets are spread over 300–1800 rpm, and in every 14 starts of each kind there is one to exactly 300 and one to exactly 1800 rpm. The shortest pause is 1 minute. Both algorithms use the same data.
+- Both the training part and the part for the limits must contain a cold and a hot start and a start to 300 and to 1800 rpm.
+- Autoencoder: safety margin of the limits 2.5. Checked with three seeds of the training (42, 43, 44), the seed 42 stays.
+- Gradient boosting: the regime is taken from the speed over the last 70 s, because the inputs of the oldest estimate in the window look another 10 s back. At least 200 samples in a leaf of a tree. The margin stays 3.
+- Separate fluctuation ranges for speed change were tried and brought nothing.
+
+### Test
+
+- **Healthy twin:** each run with faults is generated once more with the same seed without faults. An alarm that the twin raises too (it is on at that moment or starts within the next 5 s) is false: it does not catch a fault and does not count as lingering.
+- False alarms per hour are counted on the healthy run and all the twins.
+- A separate test of healthy starts: 100 cold and 144 warm ones in the final test. Every alarm is false.
+- Development data: seeds 501, 502, 505, 506, 507 and 508, starts 2101 to 2104. Final test once: 1212 (healthy operation), 1313 (severity 50 to 100 %), 1414 (full severity), starts 3101 to 3110. The models of block 6 are evaluated on the same data for comparison.
+- Conditions on development data, for each algorithm: no alarm at the starts, no type of fault caught less often than before, median delay longer by at most 15 s, not more false alarms than before.
+- The web does not change. A live machine has no twin, so "lingering after repair" stays an estimate there.
+- The results of block 6 are recalculated with the healthy twin and both versions are in the README.
+
+### Done when
+
+- [x] the conditions are met on development data
+- [x] the final test is done once and the README shows the old and the new models side by side
+- [x] a cold start, a warm start after 2 minutes and a bearing fault are checked in the browser with both algorithms
+- [x] the README says how much the results depend on the seed of the training, how long Learn takes and what is not covered (a pause shorter than 1 minute)
+
+## 8. What is not in the first version
 
 - FFT and identifying which part is faulty (the vibration is sent in full, though, so it can be added)
 - a database and long history

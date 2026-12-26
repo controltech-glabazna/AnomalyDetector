@@ -17,6 +17,8 @@ const rows = computed(() => {
     ...q,
     share: r.contributions?.[q.key] ?? 0,
     ratio: r.ratios?.[q.key] ?? 0,
+    // no estimate yet (temperature of gradient boosting): only the fluctuation is checked
+    fluctuationOnly: r.details?.[q.key]?.valueRatio === null,
   })).sort((a, b) => b.share - a.share);
 });
 </script>
@@ -27,7 +29,7 @@ const rows = computed(() => {
     <template v-if="rows.length">
       <div v-for="row in rows" :key="row.key" class="row-item">
         <div class="line">
-          <span class="name">{{ row.label }}</span>
+          <span class="name">{{ row.label }} <span v-if="row.fluctuationOnly" class="muted small">(fluctuation only)</span></span>
           <span class="value">
             <span v-if="row.ratio > 1" class="over">{{ formatNumber(row.ratio, 1) }}× limit · </span>{{ formatNumber(row.share * 100, 0) }} %
           </span>
@@ -62,6 +64,9 @@ const rows = computed(() => {
 .fill {
   height: 100%;
   border-radius: 4px;
+}
+.small {
+  font-size: 0.8rem;
 }
 .over {
   color: var(--color-warning);

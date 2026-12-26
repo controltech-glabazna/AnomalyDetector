@@ -71,6 +71,7 @@ export async function startBackend({
 } = {}) {
   const history = new History();
   const detectionHistory = new History(); // detection results for 30 min (score and estimate charts)
+  const switches = new History(); // when the algorithm was switched: { t, algorithm }, marked in the charts
   let lastWaveform = null;
   let lastRecordReceivedAt = 0; // when the last record arrived (by the backend clock)
   let connectedAt = 0;
@@ -120,6 +121,7 @@ export async function startBackend({
       status,
       detection: detector.lastResult,
       detectionHistory: detectionHistory.list(),
+      switches: switches.list(),
       anomalyLog: anomalyLog.view(),
     });
     ws.on('message', async (data) => {
@@ -133,8 +135,15 @@ export async function startBackend({
         // "New demo": clear the anomaly list, the comparison and the detector charts; the model stays
         const archived = anomalyLog.reset();
         detectionHistory.records.length = 0;
+        switches.records.length = 0;
         detector.lastResult = null;
         broadcast({ type: 'demoReset', anomalyLog: anomalyLog.view(), archived: archived ? archived.split(/[\\/]/).pop() : null });
+        return;
+      }
+      if (message?.type === 'setAlgorithm') {
+        // the choice belongs to the server: all browsers get the new state
+        const result = detector.setAlgorithm(message.algorithm);
+        send(ws, { type: 'algorithmResult', ok: result.ok, error: result.error });
         return;
       }
       if (message?.type === 'train') {
@@ -186,6 +195,11 @@ export async function startBackend({
     status.detector = detectorStatus;
     broadcast({ type: 'status', status });
   });
+  detector.on('switch', (algorithm) => {
+    anomalyLog.setAlgorithm(algorithm);
+    switches.push({ t: status.lastRecordTime ?? Date.now(), algorithm });
+    broadcast({ type: 'algorithmSwitch', switches: switches.list(), anomalyLog: anomalyLog.view() });
+  });
   detector.on('result', (result) => {
     const entry = {
       t: result.t,
@@ -202,6 +216,7 @@ export async function startBackend({
   // --- list of anomalies and actual faults (file in data/) ---
   const anomalyLog = new AnomalyLog({
     file: anomalyLogFile,
+    algorithm: detector.algorithm,
     onChange: () => broadcast({ type: 'anomalyLog', anomalyLog: anomalyLog.view() }),
   });
   source.on('measured', (key, value, time) => assembler.addMeasured(key, value, time));

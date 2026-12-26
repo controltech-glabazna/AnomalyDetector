@@ -22,8 +22,8 @@ def client(tmp_path):
     return TestClient(create_app(tmp_path))
 
 
-def window():
-    return {name: [1.0] * 60 for name in QUANTITIES}
+def window(algorithm="autoencoder", seconds=60):
+    return {"algorithm": algorithm, **{name: [1.0] * seconds for name in QUANTITIES}}
 
 
 def test_service_listens_only_on_localhost():
@@ -31,7 +31,7 @@ def test_service_listens_only_on_localhost():
 
 
 def test_model_is_loaded_after_restart(client):
-    assert client.get("/status").json()["state"] == "ready"
+    assert client.get("/status").json()["algorithms"]["autoencoder"]["state"] == "ready"
 
 
 def test_score_accepts_exactly_five_quantities(client):
@@ -60,17 +60,20 @@ def test_score_rejects_simulation_tags(client, extra):
     assert response.status_code == 422, f"{extra} must not pass"
 
 
-def test_score_rejects_wrong_window_length(client):
+def test_score_rejects_wrong_history_length_and_unknown_algorithm(client):
+    assert client.post("/score", json=window(seconds=59)).status_code == 422
+    assert client.post("/score", json=window(seconds=960)).status_code == 422  # more than 15 min 59 s
     payload = window()
-    payload["speed"] = [1.0] * 59
+    payload["speed"] = [1.0] * 61  # each quantity has a different length
     assert client.post("/score", json=payload).status_code == 422
+    assert client.post("/score", json=window("other")).status_code == 422
 
 
 def test_score_without_model_is_refused(tmp_path):
     client = TestClient(create_app(tmp_path / "empty"))
-    assert client.get("/status").json()["state"] == "untrained"
+    assert {a["state"] for a in client.get("/status").json()["algorithms"].values()} == {"untrained"}
     assert client.post("/score", json=window()).status_code == 409
 
 
 def test_train_refuses_paths_outside_data(client):
-    assert client.post("/train", json={"csv": "../../etc/passwd"}).status_code == 400
+    assert client.post("/train", json={"algorithm": "autoencoder", "csv": "../../etc/passwd"}).status_code == 400

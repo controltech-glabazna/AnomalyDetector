@@ -68,6 +68,24 @@ def with_current_name(config: dict) -> dict:
     return config
 
 
+# --- gradient boosting (see boosting.py) ---
+# temperature_input: do the models of speed, pressure, current and RMS get the temperature?
+# The fluctuation check and the percentile of the limits are the same as for the autoencoder.
+# temperature_input and threshold_margin were chosen on development data (tuning_boosting.py).
+BOOSTING_DEFAULT = {
+    "name": "gradient boosting",
+    "temperature_input": False,
+    "trees": 300,
+    "learning_rate": 0.1,
+    "leaves": 31,
+    "min_samples_leaf": 20,
+    "value_percentile": 99.9,
+    "threshold_margin": 3.0,
+    "volatility_band": (0.0, 100.0),
+    "volatility_margin": 1.5,
+    "training_hours": 24,
+}
+
 # temperature depends on a longer past than 60 s: when hidden, the start of the window stays visible
 TEMPERATURE_VISIBLE_SECONDS = 15
 

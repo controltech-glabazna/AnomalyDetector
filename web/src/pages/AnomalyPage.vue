@@ -13,7 +13,7 @@ import AnomalyList from '../components/AnomalyList.vue';
 import ComparisonPanel from '../components/ComparisonPanel.vue';
 
 const AXIS = 80; // width of the Y axis of the score chart = width of the labels of the timeline below it
-const { history, detectionHistory, showTruth, setShowTruth, startNewDemo, canControl } = useMachine();
+const { history, detectionHistory, showTruth, setShowTruth, startNewDemo, canControl, temperatureReadyInMin } = useMachine();
 
 /** Measured values joined with the detector estimate by time (the estimate exists only where the detector was monitoring). */
 function mergedRecords() {
@@ -34,7 +34,7 @@ const truth = computed({ get: () => showTruth.value, set: (v) => setShowTruth(v)
 function newDemo() {
   const ok = window.confirm(
     'Start a new demo?\n\nThis clears the anomaly list, the comparison with z-score and the detector charts. ' +
-      'The old list stays saved in data/ under a name with the date and time. The trained model stays.',
+      'The old list stays saved in data/ under a name with the date and time. The trained models and the chosen algorithm stay.',
   );
   if (ok) startNewDemo();
 }
@@ -64,7 +64,8 @@ function newDemo() {
       <h2>Measured and estimated</h2>
       <p class="muted sub">Solid line = measured, dashed = estimate by the detector, which does not see the given quantity and works it out from the others.</p>
       <div class="chart-grid">
-        <TimeChart v-for="c in EXPECTED_CHARTS" :key="c.title" v-bind="c" :height="92" :source="mergedRecords" />
+        <TimeChart v-for="c in EXPECTED_CHARTS" :key="c.title" v-bind="c" :height="92" :source="mergedRecords" show-switches
+          :note="c.title === 'Temperature' && temperatureReadyInMin ? `estimate in ${temperatureReadyInMin} min` : null" />
       </div>
     </section>
 

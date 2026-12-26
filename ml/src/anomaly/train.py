@@ -23,8 +23,9 @@ from typing import Callable
 import numpy as np
 import torch
 
-from . import data, storage
+from . import boosting, data, storage
 from . import config as config_module
+from .algorithms import ALGORITHMS, AUTOENCODER, BOOSTING
 from .config import DEFAULT_CONFIG
 from .features import QUANTITIES, Normalizer, make_windows, transform, volatility
 from .model import Autoencoder
@@ -140,17 +141,30 @@ def train_from_csv(csv_path, config: dict = DEFAULT_CONFIG, epochs: int = EPOCHS
     return storage.TrainedModel(model, normalizer, dict(config), thresholds, meta)
 
 
+def train_algorithm(algorithm: str, csv_path, progress: ProgressFn = _no_progress) -> storage.AnyModel:
+    """Trains the chosen algorithm with its default configuration (used by the Learn button)."""
+    if algorithm == BOOSTING:
+        return boosting.train_from_csv(csv_path, progress=progress)
+    return train_from_csv(csv_path, progress=progress)
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Trains the detector from a CSV and saves it to data/model/")
     parser.add_argument("--csv", required=True)
+    parser.add_argument("--algorithm", choices=ALGORITHMS, default=AUTOENCODER)
     parser.add_argument("--epochs", type=int, default=EPOCHS)
-    parser.add_argument("--config", default="DEFAULT_CONFIG", help="configuration from config.py, e.g. FIRST_VERSION")
-    parser.add_argument("--model", default=storage.MODEL_DIR_NAME, help="where to save it (a folder in data/)")
+    parser.add_argument("--config", default="DEFAULT_CONFIG", help="configuration of the autoencoder from config.py, e.g. FIRST_VERSION")
+    parser.add_argument("--model", help="save it to another folder in data/")
     args = parser.parse_args()
+    folder = storage.DATA_DIR / args.model if args.model else None
+    if args.algorithm == BOOSTING:
+        boosted = train_algorithm(BOOSTING, args.csv, progress=lambda p, f, m: print(m))
+        print(f"Done in {boosted.meta['seconds']} s, saved to {storage.save(boosted, folder=folder)}")
+        return
     config = getattr(config_module, args.config)
     trained = train_from_csv(args.csv, config=config, epochs=args.epochs, progress=lambda p, f, m: print(m) if p != "training" else None)
-    folder = storage.save(trained, folder=storage.DATA_DIR / args.model)
+    folder = storage.save(trained, folder=folder)
     m = trained.meta
     print(f"Done in {m['seconds']} s ({trained.config['name']}), saved to {folder}")
     print(f"Blocks for the limits: {m['validation_blocks']}, training windows {m['train_windows']}, limit windows {m['validation_windows']}")

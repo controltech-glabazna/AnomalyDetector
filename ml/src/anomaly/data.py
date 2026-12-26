@@ -117,6 +117,17 @@ def choose_split(speed: np.ndarray, temperature: np.ndarray) -> Split:
     )
 
 
+def block_pieces(values: dict[str, np.ndarray], blocks: list[int]) -> list[dict[str, np.ndarray]]:
+    """The series cut into continuous pieces made of the chosen blocks (neighbouring blocks form one piece)."""
+    runs: list[list[int]] = []
+    for b in sorted(blocks):
+        if runs and b == runs[-1][-1] + 1:
+            runs[-1].append(b)
+        else:
+            runs.append([b])
+    return [{name: x[run[0] * BLOCK_SECONDS : (run[-1] + 1) * BLOCK_SECONDS] for name, x in values.items()} for run in runs]
+
+
 def window_starts(blocks: list[int]) -> np.ndarray:
     """Starts of windows (index of the second) that lie completely inside the chosen blocks.
 

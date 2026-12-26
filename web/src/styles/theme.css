@@ -51,6 +51,7 @@
   --chart-score: #efefef; /* anomaly score */
   --chart-expected: #9c9c9c; /* detector estimate (dashed line) */
   --chart-threshold: #fbb315; /* limit 1 */
+  --chart-switch: #56c4e8; /* moment when the algorithm was switched */
   --chart-alarm-band: rgba(220, 60, 61, 0.22); /* period with a detector alarm */
   --lane-net: #dc3c3d; /* timeline: detector alarm */
   --lane-zscore: #f18a59; /* timeline: z-score alarm */

@@ -75,15 +75,19 @@ class Prepared:
     regime: np.ndarray  # (N,) 0 = steady operation, 1 = speed change
 
 
+def window_regime(windows: np.ndarray) -> np.ndarray:
+    """Regime of each window from the measured speed: 0 = steady operation, 1 = speed change."""
+    speed = windows[:, :, SPEED]  # speed is not put through the logarithm, it is in rpm
+    return ((speed.max(axis=1) - speed.min(axis=1)) > REGIME_SPEED_RANGE).astype(np.int64)
+
+
 def prepare(values: dict[str, np.ndarray], normalizer: Normalizer, config: dict) -> Prepared:
     """Long series of five quantities -> all windows, fluctuation, network input and regime."""
     windows = make_windows(transform(values))
     vols = volatility(windows)
     vectors = normalizer.to_vectors(windows, vols)  # (N, 305)
     net_input = vectors if config["volatility"] == "network" else vectors[:, :VALUES_SIZE]
-    speed = windows[:, :, SPEED]  # speed is not put through the logarithm, it is in rpm
-    regime = ((speed.max(axis=1) - speed.min(axis=1)) > REGIME_SPEED_RANGE).astype(np.int64)
-    return Prepared(windows, vols, np.ascontiguousarray(net_input), regime)
+    return Prepared(windows, vols, np.ascontiguousarray(net_input), window_regime(windows))
 
 
 @torch.no_grad()
@@ -135,17 +139,22 @@ def volatility_ratio(vols: np.ndarray, band: dict) -> np.ndarray:
 
 # --- limits (during training) ---
 
+def fit_volatility_band(config: dict, vols: np.ndarray) -> dict:
+    """Healthy range of the fluctuation of each quantity, widened by the safety margin (shared by both algorithms)."""
+    low, high = config["volatility_band"]
+    margin = np.log(config.get("volatility_margin", 1.0))  # the fluctuation is a logarithm
+    return {
+        "lo": (np.percentile(vols, low, axis=0) - margin).tolist(),
+        "hi": (np.percentile(vols, high, axis=0) + margin).tolist(),
+    }
+
+
 def fit_thresholds(config: dict, prepared: Prepared, E: np.ndarray, Evol: np.ndarray | None) -> dict:
     """Sets the limits from the held-out (validation) part of healthy data."""
     p = config["value_percentile"]
     thresholds: dict = {}
     if config["volatility"] == "separate":
-        low, high = config["volatility_band"]
-        margin = np.log(config.get("volatility_margin", 1.0))  # the fluctuation is a logarithm
-        thresholds["volatility_band"] = {
-            "lo": (np.percentile(prepared.vols, low, axis=0) - margin).tolist(),
-            "hi": (np.percentile(prepared.vols, high, axis=0) + margin).tolist(),
-        }
+        thresholds["volatility_band"] = fit_volatility_band(config, prepared.vols)
     if config["thresholds"] == "global":
         score = E.mean(axis=1) if Evol is None else np.concatenate([E, Evol], axis=1).mean(axis=1)
         thresholds["global"] = float(np.percentile(score, p)) * config.get("threshold_margin", 1.0)

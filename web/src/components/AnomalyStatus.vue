@@ -3,11 +3,12 @@
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatNumber, formatTime } from '../charts/helpers.js';
-import { QUANTITIES, describeDeviation } from '../charts/quantities.js';
+import { ALGORITHM_LABELS, describeDeviation } from '../charts/quantities.js';
 
 const STATE_LABELS = { untrained: 'Not trained', training: 'Training', collecting: 'Collecting data', error: 'Error' };
-const { state, isLive } = useMachine();
+const { state, isLive, temperatureNote } = useMachine();
 
+const algorithm = computed(() => ALGORITHM_LABELS[state.status?.detector?.algorithm] ?? null);
 const detectorState = computed(() => state.status?.detector?.state ?? null);
 const result = computed(() => (detectorState.value === 'monitoring' ? state.detection : null));
 const kind = computed(() => {
@@ -31,9 +32,9 @@ const since = computed(() => {
 const descriptions = computed(() => {
   const d = result.value?.details;
   if (!d) return [];
-  return QUANTITIES.map((q) => ({ key: q.key, ratio: result.value.ratios?.[q.key] ?? 0, text: describeDeviation(q.key, d[q.key]) }))
+  // the service sends the order, the main quantity first
+  return (result.value.order ?? []).map((key) => ({ key, text: describeDeviation(key, d[key]) }))
     .filter((x) => x.text)
-    .sort((a, b) => b.ratio - a.ratio)
     .slice(0, 3);
 });
 
@@ -48,11 +49,15 @@ const hint = computed(() => {
 
 <template>
   <section class="panel status" :class="kind">
-    <h2>State</h2>
+    <div class="head">
+      <h2>State</h2>
+      <span v-if="algorithm" class="algorithm muted">Algorithm: <strong>{{ algorithm }}</strong></span>
+    </div>
     <p class="title">{{ title }}</p>
     <p v-if="since" class="since">since {{ formatTime(since) }} ({{ Math.round((state.now - since) / 1000) }} s)</p>
     <p v-if="result" class="score">score <strong>{{ formatNumber(result.score, 2) }}</strong> <span class="muted">(limit 1)</span></p>
     <p v-if="hint" class="muted hint">{{ hint }}</p>
+    <p v-if="temperatureNote" class="hint note">{{ temperatureNote }}</p>
 
     <div v-if="descriptions.length" class="descriptions">
       <p class="muted small">The deviation mainly concerns:</p>
@@ -89,6 +94,21 @@ const hint = computed(() => {
 .status.state .title,
 .status.unknown .title {
   color: var(--color-warning);
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.algorithm {
+  font-size: 0.9rem;
+}
+.algorithm strong {
+  color: var(--color-text);
+}
+.note {
+  color: var(--color-warning);
+  font-size: 0.9rem;
 }
 .since {
   margin: 6px 0 0;

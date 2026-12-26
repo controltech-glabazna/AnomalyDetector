@@ -10,10 +10,13 @@
 // - lingering: the alarm starts within 15 min after the end of the fault (+60 s),
 // - false alarm: anything else,
 // - covered fault: an alarm of the given detector is already running when the fault starts; not counted in the success rate,
+// - the algorithm: each alarm and fault carries the algorithm active at that time; the statistics (of z-score too)
+//   use only those of the algorithm active now. A fault during which the algorithm was switched is not counted,
 // - a fault enters "x of n" once the detector catches it, or 60 s after its end.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { AUTOENCODER } from './detector.js';
 
 export const DETECTION_MARGIN_MS = 60_000;
 export const LINGER_MS = 15 * 60_000;
@@ -37,8 +40,10 @@ export class AnomalyLog {
    * @param {object} options
    * @param {string|null} options.file path to the file (null = do not save, tests)
    * @param {() => number} [options.now]
+   * @param {string} [options.algorithm] the algorithm active now
    */
-  constructor({ file, now = () => Date.now(), onChange = () => {} }) {
+  constructor({ file, now = () => Date.now(), onChange = () => {}, algorithm = AUTOENCODER }) {
+    this.algorithm = algorithm;
     this.file = file;
     this.now = now;
     this.onChange = onChange; // called after a change is saved (the web gets the new list)
@@ -54,6 +59,8 @@ export class AnomalyLog {
     if (!this.file || !existsSync(this.file)) return;
     try {
       this.log = JSON.parse(readFileSync(this.file, 'utf8'));
+      // records saved before gradient boosting was added belong to the autoencoder
+      for (const x of [...this.log.anomalies, ...this.log.faults]) x.algorithm ??= AUTOENCODER;
       // nothing is running after a restart: close open records
       for (const a of this.log.anomalies) if (a.end === null) a.end = a.lastT ?? a.start;
       for (const f of this.log.faults) if (f.end === null) f.end = f.start;
@@ -109,6 +116,8 @@ export class AnomalyLog {
     if (active && !this.openFault) {
       const fault = {
         type: record.faultType,
+        algorithm: this.algorithm,
+        switched: false, // was the algorithm switched while the fault was being evaluated?
         start: t,
         end: null,
         lastT: t,
@@ -129,7 +138,7 @@ export class AnomalyLog {
    * Called with every detection result.
    * @param {number} t time of the window (ms)
    * @param {{net: boolean, zscore: boolean}} alarms is the alarm on? (net = the detector)
-   * @param {object} details for the description: { score, contributions, details } from the service
+   * @param {object} details for the description: { score, contributions, order, details } from the service
    */
   onDetection(t, alarms, details) {
     this.lastDetectionT = t;
@@ -146,8 +155,21 @@ export class AnomalyLog {
     for (const detector of DETECTORS) if (this.active[detector]) this.#end(detector, this.active[detector].lastT);
   }
 
+  /** The algorithm was switched: closes running alarms and takes the current fault out of the statistics. */
+  setAlgorithm(algorithm) {
+    this.closeActive();
+    const now = this.now();
+    for (const f of this.log.faults) {
+      // a spike that has ended can still be caught for 60 s, unless both detectors have already caught it
+      const waiting = f.type === SPIKE && f.end !== null && now <= f.end + DETECTION_MARGIN_MS && DETECTORS.some((d) => !f.covered[d] && f.detected[d] === null);
+      if (f.end === null || waiting) f.switched = true;
+    }
+    this.algorithm = algorithm;
+    this.save();
+  }
+
   #start(detector, t, details) {
-    const anomaly = { detector, start: t, end: null, lastT: t, outcome: this.#classify(detector, t), peak: null };
+    const anomaly = { detector, algorithm: this.algorithm, start: t, end: null, lastT: t, outcome: this.#classify(detector, t), peak: null };
     this.#update(anomaly, t, details);
     this.log.anomalies.push(anomaly);
     if (this.log.anomalies.length > MAX_ANOMALIES) this.log.anomalies.shift();
@@ -167,7 +189,7 @@ export class AnomalyLog {
     anomaly.lastT = t;
     if (anomaly.detector !== 'net' || !details) return;
     if (!anomaly.peak || details.score > anomaly.peak.score) {
-      anomaly.peak = { t, score: details.score, contributions: details.contributions, details: details.details };
+      anomaly.peak = { t, score: details.score, contributions: details.contributions, order: details.order, details: details.details };
     }
   }
 
@@ -181,7 +203,7 @@ export class AnomalyLog {
       const duringEnd = f.type === SPIKE ? end + DETECTION_MARGIN_MS : end;
       if (t <= duringEnd) {
         const delay = t - f.start;
-        if (!f.covered[detector] && f.detected[detector] === null) f.detected[detector] = delay;
+        if (!f.switched && !f.covered[detector] && f.detected[detector] === null) f.detected[detector] = delay;
         return { kind: 'fault', faultType: f.type, delay };
       }
       if (t <= end + DETECTION_MARGIN_MS) return { kind: 'afterRepair', faultType: f.type };
@@ -193,13 +215,14 @@ export class AnomalyLog {
 
   // --- summary for the web ---
 
-  /** Statistics for comparing the detector with z-score. */
+  /** Statistics for comparing the active algorithm with z-score, both from the same faults. */
   stats() {
     const now = this.now(); // the 60 s limit runs in real time, even when the detector is not monitoring
     const result = {};
+    const faults = this.log.faults.filter((f) => f.algorithm === this.algorithm && !f.switched);
     for (const detector of DETECTORS) {
-      const alarms = this.log.anomalies.filter((a) => a.detector === detector);
-      const counted = this.log.faults.filter((f) => {
+      const alarms = this.log.anomalies.filter((a) => a.detector === detector && a.algorithm === this.algorithm);
+      const counted = faults.filter((f) => {
         if (f.covered[detector]) return false;
         if (f.detected[detector] !== null) return true; // a caught fault counts at once
         return f.end !== null && now > f.end + DETECTION_MARGIN_MS; // otherwise only after the limit has passed
@@ -213,7 +236,7 @@ export class AnomalyLog {
         false: alarms.filter((a) => a.outcome.kind === 'false').length,
         detected: delays.length,
         faultsCounted: counted.length,
-        covered: this.log.faults.filter((f) => f.covered[detector]).length,
+        covered: faults.filter((f) => f.covered[detector]).length,
         medianDelayMs: delays.length ? delays[Math.floor((delays.length - 1) / 2)] : null,
       };
     }

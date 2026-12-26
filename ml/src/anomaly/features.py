@@ -45,20 +45,22 @@ VOLATILITY_FLOORS: dict[str, float] = {
 }
 
 
+def transform_one(name: str, x: np.ndarray) -> np.ndarray:
+    """Transforms the values of one quantity: pressure, current and RMS to log(x + c), the others unchanged."""
+    x = np.asarray(x, dtype=np.float64)
+    if name in LOG_OFFSETS:
+        # negative values make no sense (measurements start at zero), clip them to be safe
+        x = np.log(np.maximum(x, 0.0) + LOG_OFFSETS[name])
+    return x
+
+
 def transform(values: dict[str, np.ndarray]) -> np.ndarray:
     """Transforms raw values: pressure, current and RMS to log(x + c), the others unchanged.
 
     values: dict quantity -> numpy array (any shape, e.g. (N,) or (N, 60))
     Returns an array of shape (..., 5): the last dimension is the quantities in the order of QUANTITIES.
     """
-    columns = []
-    for name in QUANTITIES:
-        x = np.asarray(values[name], dtype=np.float64)
-        if name in LOG_OFFSETS:
-            # negative values make no sense (measurements start at zero), clip them to be safe
-            x = np.log(np.maximum(x, 0.0) + LOG_OFFSETS[name])
-        columns.append(x)
-    return np.stack(columns, axis=-1)
+    return np.stack([transform_one(name, values[name]) for name in QUANTITIES], axis=-1)
 
 
 def volatility(windows: np.ndarray) -> np.ndarray:

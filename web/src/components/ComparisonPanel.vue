@@ -1,12 +1,15 @@
 <script setup>
-// Comparison of the detector with z-score since the start of the demo (computed by the backend from the list in data/).
+// Comparison of the active algorithm with z-score since the start of the demo (computed by the backend from the list in data/).
+// Both columns use only the time when this algorithm was active; a fault during which it was switched is not counted.
 // A fault that is still running and not reported enters "x of n" only 60 s after its end.
 // A fault that started during a running alarm is covered and not counted in the success rate.
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatTime } from '../charts/helpers.js';
+import { ALGORITHM_LABELS } from '../charts/quantities.js';
 
 const { state } = useMachine();
+const algorithm = computed(() => ALGORITHM_LABELS[state.status?.detector?.algorithm] ?? 'Detector');
 const stats = computed(() => state.anomalyLog?.stats ?? null);
 const startedAt = computed(() => state.anomalyLog?.startedAt ?? null);
 
@@ -29,7 +32,7 @@ const rows = [
       <thead>
         <tr>
           <th></th>
-          <th>Detector</th>
+          <th>{{ algorithm }}</th>
           <th>Z-score</th>
         </tr>
       </thead>
@@ -41,7 +44,7 @@ const rows = [
         </tr>
       </tbody>
     </table>
-    <p class="muted note">Since {{ formatTime(startedAt) }}. A running fault counts once caught, or 60 s after its end.</p>
+    <p class="muted note">Since {{ formatTime(startedAt) }}, only while {{ algorithm }} was active. A running fault counts once caught, or 60 s after its end.</p>
   </section>
 </template>
 
@@ -52,6 +55,7 @@ table {
   font-size: 0.9rem;
 }
 th {
+  white-space: nowrap;
   text-align: right;
   color: var(--color-text-muted);
   font-weight: 600;

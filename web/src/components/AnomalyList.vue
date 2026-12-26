@@ -3,7 +3,7 @@
 import { computed } from 'vue';
 import { useMachine } from '../composables/useMachine.js';
 import { formatTime } from '../charts/helpers.js';
-import { FAULT_NAMES, QUANTITY_LABELS, describeDeviation } from '../charts/quantities.js';
+import { ALGORITHM_LABELS, FAULT_NAMES, QUANTITY_LABELS, describeDeviation } from '../charts/quantities.js';
 
 defineProps({ showTruth: { type: Boolean, default: true } });
 const { state } = useMachine();
@@ -15,7 +15,8 @@ function duration(a) {
 }
 
 function main(a) {
-  const c = a.peak?.contributions;
+  if (a.peak?.order) return a.peak.order[0];
+  const c = a.peak?.contributions; // records saved before the service started sending the order
   if (!c) return null;
   return Object.entries(c).sort((x, y) => y[1] - x[1])[0][0];
 }
@@ -61,6 +62,7 @@ const rows = computed(() =>
           <tr>
             <th>Start</th>
             <th>Duration</th>
+            <th>Algorithm</th>
             <th>Main quantity</th>
             <th>What the deviation concerns</th>
             <th v-if="showTruth">Outcome</th>
@@ -70,6 +72,7 @@ const rows = computed(() =>
           <tr v-for="(row, i) in rows" :key="i" :class="{ running: row.a.end === null }">
             <td class="num">{{ formatTime(row.a.start) }}</td>
             <td class="num">{{ duration(row.a) }}<span v-if="row.a.end === null" class="live"> running</span></td>
+            <td>{{ ALGORITHM_LABELS[row.a.algorithm] ?? '–' }}</td>
             <td>{{ row.main }}</td>
             <td>{{ row.text }}</td>
             <td v-if="showTruth">

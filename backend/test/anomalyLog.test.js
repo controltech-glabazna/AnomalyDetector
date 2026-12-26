@@ -2,7 +2,7 @@
 // covered fault, counting of "x of n" and "New demo".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AnomalyLog } from '../src/anomalyLog.js';
@@ -44,6 +44,15 @@ test('an alarm during a fault = a real fault with a delay', () => {
   assert.equal(a.outcome.faultType, 2);
   assert.equal(a.outcome.delay, 30 * S);
   assert.equal(m.log.stats().net.detected, 1);
+});
+
+test('an alarm keeps the order of quantities from the moment with the highest score', () => {
+  const log = new AnomalyLog({ file: null, now: () => 0 });
+  const on = { net: true, zscore: false };
+  log.onDetection(1 * S, on, { score: 2, contributions: {}, order: ['speed', 'rms'], details: {} });
+  log.onDetection(2 * S, on, { score: 5, contributions: {}, order: ['rms', 'speed'], details: {} });
+  log.onDetection(3 * S, on, { score: 3, contributions: {}, order: ['speed', 'rms'], details: {} });
+  assert.deepEqual(log.log.anomalies[0].peak.order, ['rms', 'speed']);
 });
 
 test('alarm after repair, lingering and false alarm', () => {
@@ -135,6 +144,90 @@ test('the detector and z-score are recorded separately', () => {
   const stats = m.log.stats();
   assert.equal(stats.zscore.alarms, 1);
   assert.equal(stats.net.alarms, 0);
+});
+
+test('the comparison uses only alarms and faults of the active algorithm; a fault with a switch is not counted', () => {
+  const m = makeLog();
+  // fault 1: caught by the autoencoder
+  m.setFault(2);
+  m.run(0, 20);
+  m.setNet(true);
+  m.run(21, 50);
+  m.setFault(0);
+  m.setNet(false);
+  m.run(51, 200);
+  // fault 2: the algorithm is switched while it lasts, gradient boosting reports it afterwards
+  m.setFault(3);
+  m.run(201, 220);
+  m.log.setAlgorithm('gradient-boosting');
+  m.setNet(true);
+  m.run(221, 250);
+  m.setFault(0);
+  m.setNet(false);
+  m.run(251, 400);
+  let stats = m.log.stats();
+  assert.equal(stats.net.alarms, 1, 'only the alarm of gradient boosting');
+  assert.equal(stats.net.faultsCounted, 0);
+  assert.equal(stats.zscore.faultsCounted, 0, 'z-score is measured on the same faults');
+  assert.deepEqual(m.log.log.anomalies.map((a) => a.algorithm), ['autoencoder', 'gradient-boosting']);
+  // fault 3: only gradient boosting, nobody reports it
+  m.setFault(4);
+  m.run(401, 450);
+  m.setFault(0);
+  m.run(451, 600);
+  stats = m.log.stats();
+  assert.equal(stats.net.faultsCounted, 1);
+  assert.equal(stats.net.detected, 0);
+  // back to the autoencoder: its own fault and alarm again
+  m.log.setAlgorithm('autoencoder');
+  stats = m.log.stats();
+  assert.equal(stats.net.alarms, 1);
+  assert.equal(stats.net.faultsCounted, 1);
+  assert.equal(stats.net.detected, 1);
+});
+
+test('a switch ends a running alarm; a switch within 60 s after an unreported spike takes it out of the statistics, other faults stay', () => {
+  const m = makeLog();
+  m.setNet(true);
+  m.run(0, 10);
+  m.log.setAlgorithm('gradient-boosting');
+  assert.equal(m.log.log.anomalies[0].end, 10 * S);
+  m.setNet(false);
+  m.setFault(1);
+  m.run(11, 13);
+  m.setFault(0);
+  m.run(14, 30);
+  m.log.setAlgorithm('autoencoder');
+  m.log.setAlgorithm('gradient-boosting');
+  m.run(31, 300);
+  assert.equal(m.log.stats().net.faultsCounted, 0);
+  // a bearing caught during the fault; switching right after the repair changes nothing
+  m.setFault(2);
+  m.run(301, 310);
+  m.setNet(true);
+  m.run(311, 340);
+  m.setFault(0);
+  m.setNet(false);
+  m.run(341, 345);
+  m.log.setAlgorithm('autoencoder');
+  m.log.setAlgorithm('gradient-boosting');
+  m.run(346, 500);
+  assert.equal(m.log.stats().net.detected, 1);
+  assert.equal(m.log.stats().zscore.faultsCounted, 1);
+});
+
+test('records saved without an algorithm count as autoencoder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'anomaly-log-'));
+  const file = join(dir, 'anomaly-log.json');
+  const alarm = { detector: 'net', start: 1000, end: 2000, lastT: 2000, outcome: { kind: 'false' }, peak: null };
+  const fault = { type: 2, start: 5000, end: 6000, lastT: 6000, covered: { net: false, zscore: false }, detected: { net: 500, zscore: null } };
+  writeFileSync(file, JSON.stringify({ startedAt: 0, anomalies: [alarm], faults: [fault] }));
+  const old = new AnomalyLog({ file });
+  assert.equal(old.view().anomalies[0].algorithm, 'autoencoder');
+  assert.equal(old.stats().net.alarms, 1);
+  assert.equal(old.stats().net.detected, 1);
+  assert.equal(new AnomalyLog({ file, algorithm: 'gradient-boosting' }).stats().net.alarms, 0);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('New demo: the old file is renamed with the date and time, the list starts empty', () => {

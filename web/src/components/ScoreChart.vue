@@ -3,11 +3,13 @@
 // - logarithmic axis: normal operation (~0.3) and a fault (5 to 30) are visible at once, the limit 1 is in the middle
 // - default range 0.1 to 10, expands upwards only when the score exceeds it
 // - limit 1 = dashed line, periods with a detector alarm = shaded background over the full height
+// - vertical line with a name = the moment when the algorithm was switched
 // - while the detector is collecting data (outage), there is a gap in the chart
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import uPlot from 'uplot';
 import { useMachine } from '../composables/useMachine.js';
 import { buildTimeData, cssVar, formatNumber, formatTime } from '../charts/helpers.js';
+import { drawSwitchMarks } from '../charts/switchMarks.js';
 
 const props = defineProps({
   height: { type: Number, default: 155 },
@@ -16,7 +18,7 @@ const props = defineProps({
 
 const WINDOW_S = 30 * 60;
 const MIN_SCORE = 0.1; // lowest displayed score (a log axis cannot show zero)
-const { state, detectionHistory, detectionRevision } = useMachine();
+const { state, detectionHistory, detectionRevision, switches } = useMachine();
 const container = ref(null);
 const readout = ref('');
 let plot = null;
@@ -120,7 +122,7 @@ onMounted(() => {
       ],
       series: [{}, { label: 'Score', stroke: cssVar('--chart-score'), width: 2, spanGaps: false, points: { show: false } }],
       hooks: {
-        draw: [drawOverlay],
+        draw: [drawOverlay, (u) => drawSwitchMarks(u, switches, true)],
         setCursor: [
           (u) => {
             const idx = u.cursor.idx;
@@ -152,6 +154,7 @@ onBeforeUnmount(() => {
       <span class="key"><span class="swatch line"></span>score</span>
       <span class="key"><span class="swatch dash"></span>limit 1</span>
       <span class="key"><span class="swatch band"></span>anomaly alarm</span>
+      <span class="key"><span class="swatch switch"></span>algorithm switched</span>
     </span>
     <span class="readout">{{ readout }}</span>
   </div>
@@ -190,6 +193,11 @@ onBeforeUnmount(() => {
   height: 12px;
   background: var(--chart-alarm-band);
   border: 1px solid var(--lane-net);
+}
+.swatch.switch {
+  width: 0;
+  height: 12px;
+  border-left: 2px solid var(--chart-switch);
 }
 .readout {
   margin-left: auto;

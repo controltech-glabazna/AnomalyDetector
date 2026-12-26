@@ -10,6 +10,8 @@ The demo should show the whole story: **train the network → watch a healthy ma
 | 2 | backend and the Machine page | Node.js, Vue | `backend/`, `web/` |
 | 3 | neural network, training and monitoring | Python | `ml/` |
 | 4 | Anomalies page | Vue | `web/` |
+| 5 | everything in English | | all |
+| 6 | gradient boosting and the algorithm switch | Python (scikit-learn), Node.js, Vue | `ml/`, `backend/`, `web/` |
 
 Data flow:
 
@@ -224,7 +226,58 @@ Clarifications (decided while building block 4):
 - [ ] the whole demo runs from "Learn" through triggering a fault to finding it
 - [ ] the README describes how to start it and a 5-minute demo scenario
 
-## 6. What is not in the first version
+## 6. Block 6: gradient boosting and the algorithm switch
+
+The user chooses on the web which algorithm watches the machine: **Autoencoder** (block 3, unchanged) or **Gradient boosting**. The web receives the same kind of result from both.
+
+### Gradient boosting
+
+- Five models `HistGradientBoostingRegressor` (scikit-learn), one per quantity. Each estimates its quantity for every second from the others.
+- **No model receives the quantity it estimates, not even its past values.** That quantity is removed before the inputs are computed, an input that would need it is an error, and the list of inputs is saved with the model and checked when it is loaded.
+- Inputs: the other quantities now and their average over the last 10 s, plus the change of speed over 10 s (not for the speed model). Temperature also gets the average speed and the average of the squared current over 1, 5 and 15 min. The models of speed, pressure, current and RMS do not get temperature (chosen on development data, the results were similar).
+- The speed model does not get RMS either. With it, a worn bearing was often described as a wrong speed.
+- **Main quantity** and the order of the sentences: by the ratio to the limit, but speed over the limit goes behind the other quantities over the limit. Speed is the main quantity only when it is over the limit alone, because its model works from pressure and current and a fault in them makes it look wrong too. The score, the alarms and the shares do not change. The autoencoder keeps the plain order by ratio.
+- Shared with the autoencoder: transformation and normalisation, error over 60 s, limits per quantity and regime, fluctuation check, score, alarm delay, training data (24 h, seed 101) and its split.
+- Safety margin of the limits: the smallest of 1, 1.5, 2, 3 and 4 without a false alarm on healthy development data (seed 501). It is never raised above 4. The result is 3.
+- **Limit of temperature:** set from four splits. Each quarter of the blocks is held out in turn and measured by a model that has not seen it. Monitoring uses the model trained on the same blocks as the other quantities.
+- No input crosses the boundary between the training and the limit-setting part, and rows without the full history are not used for training.
+
+### History
+
+- The backend sends gradient boosting the uninterrupted history, from 60 s up to 15 min 59 s: the temperature model looks 15 min back and the deviation is averaged over 60 s. The autoencoder gets the last 60 s.
+- Only the five quantities and the choice of the algorithm go to the service. Anything else is rejected.
+- Monitoring starts after 60 s. The first 10 s of the window have no complete 10 s average, so until second 70 the deviation is averaged over 50 to 59 s.
+- Temperature counts in the score only once its deviation is computed from all 60 s, that is from 15 min 59 s. A partial average is not used. Its fluctuation check works from the start.
+- Until then the web shows "Temperature estimate available in N min", draws no estimate line for temperature and marks it "fluctuation only" in "What differs most".
+- A data outage, a filled-in record or a backend restart starts the history and the countdown again. Switching, Learn and New demo do not.
+
+### Switch and learning
+
+- The switch is in the Detector panel on the Machine page, the Anomalies page shows the active algorithm. The choice is kept by the backend in `data/detector-settings.json`, so it is the same in all windows and survives a restart. The default is the autoencoder.
+- The models are in `data/model/autoencoder/` and `data/model/gradient-boosting/`. A model saved directly in `data/model/` by an earlier version is moved to the autoencoder folder.
+- "Learn" trains only the chosen algorithm. The switch is locked during training. An algorithm without a model shows "Not trained".
+- Switching resets the alarms of the detector and of z-score. The charts keep the history and mark the moment of the switch.
+
+### Anomaly list and comparison
+
+- Each alarm and each fault stores the algorithm active at that time. Older records count as autoencoder.
+- The comparison shows the active algorithm next to z-score, both only from the time when that algorithm was active. A fault during which the algorithm was switched is not counted. The same holds for a spike not yet caught by both detectors when the switch comes within 60 s after its end.
+
+### Test
+
+- Development data: seeds 501, 502 and 505. The autoencoder is not tuned.
+- Final test once for both algorithms and z-score: seeds 909 (healthy operation), 1010 (severity 50 to 100 %) and 1111 (full severity), 8 h each, the same rules as in block 3. Results are in the README.
+- Known false alarms are not fixed in this version, they are described in the README: a start straight to 1700 rpm or more (both algorithms) and a warm start (autoencoder). The demo therefore starts at 1500 rpm.
+
+### Done when
+
+- [x] switching works on the web in both directions, in two open windows, and survives a restart
+- [x] both algorithms can be trained from the web
+- [x] each algorithm finds bearing wear in the browser and describes it with the same kind of sentence
+- [x] the final test is done once and both results are in the README side by side
+- [x] the README explains in a few plain sentences how the two algorithms differ, and the 5-minute demo scenario includes the switch
+
+## 7. What is not in the first version
 
 - FFT and identifying which part is faulty (the vibration is sent in full, though, so it can be added)
 - a database and long history

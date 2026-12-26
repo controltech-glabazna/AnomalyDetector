@@ -35,7 +35,7 @@ export const EXPECTED_CHARTS = QUANTITIES.map((q) => ({
 /**
  * Describes the deviation of a quantity from the detection result: what it concerns, not which fault it is.
  * @param {string} key quantity
- * @param {{valueRatio: number, volatilityRatio: number|null, direction: 'above'|'below', volatility: 'low'|'high'}} d
+ * @param {{valueRatio: number|null, volatilityRatio: number|null, direction: 'above'|'below', volatility: 'low'|'high'}} d
  * @returns {string|null} a sentence, or null when the quantity is below the limit
  */
 export function describeDeviation(key, d) {
@@ -56,7 +56,7 @@ export function describeDeviation(key, d) {
   }
   const above = d.direction === 'above';
   return {
-    speed: 'speed does not match pressure and current',
+    speed: 'speed does not match the other quantities',
     pressure: above ? 'pressure is higher than expected for the speed' : 'pressure is lower than expected for the speed',
     current: above ? 'current is higher than expected for the speed and pressure' : 'current is lower than expected for the speed and pressure',
     temperature: above ? 'temperature is higher than expected for the operation' : 'temperature is lower than expected for the operation',
@@ -64,5 +64,7 @@ export function describeDeviation(key, d) {
   }[key];
 }
 
+// keys are the same as in the backend and the detection service
+export const ALGORITHM_LABELS = { autoencoder: 'Autoencoder', 'gradient-boosting': 'Gradient boosting' };
 export const QUANTITY_LABELS = Object.fromEntries(QUANTITIES.map((q) => [q.key, q.label]));
 export const FAULT_NAMES = { 1: 'sensor spike', 2: 'bearing wear', 3: 'clogged intake', 4: 'frozen sensor' };

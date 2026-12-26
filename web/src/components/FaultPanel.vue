@@ -101,27 +101,6 @@ const statusText = computed(() => {
 </template>
 
 <style scoped>
-.segmented {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.segmented button {
-  border: none;
-  border-radius: 0;
-  border-right: 1px solid var(--color-border-strong);
-}
-.segmented button:last-child {
-  border-right: none;
-}
-button.selected {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-on-accent);
-}
 .locked {
   margin: 12px 0 0;
   color: var(--color-warning);

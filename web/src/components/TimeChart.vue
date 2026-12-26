@@ -6,6 +6,7 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import uPlot from 'uplot';
 import { useMachine } from '../composables/useMachine.js';
 import { buildTimeData, cssVar, expandingRange, formatNumber, formatTime } from '../charts/helpers.js';
+import { drawSwitchMarks } from '../charts/switchMarks.js';
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -17,10 +18,14 @@ const props = defineProps({
   height: { type: Number, default: 140 },
   /** a record source other than the machine history (a function returning an array of records with t in ms) */
   source: { type: Function, default: null },
+  /** a short message in the heading, e.g. why the estimate is missing */
+  note: { type: String, default: null },
+  /** mark the moments when the algorithm was switched (charts with the detector estimate) */
+  showSwitches: { type: Boolean, default: false },
 });
 
 const WINDOW_S = 30 * 60;
-const { state, history, revision, detectionRevision } = useMachine();
+const { state, history, revision, detectionRevision, switches } = useMachine();
 const container = ref(null);
 const readout = ref(''); // value under the cursor
 let plot = null;
@@ -68,6 +73,7 @@ function makeOptions(width) {
       })),
     ],
     hooks: {
+      draw: props.showSwitches ? [(u) => drawSwitchMarks(u, switches)] : [],
       setCursor: [
         (u) => {
           const idx = u.cursor.idx;
@@ -113,7 +119,7 @@ onBeforeUnmount(() => {
           <span class="swatch" :class="{ dash: s.dash }" :style="{ '--swatch': `var(${s.color})` }"></span>{{ s.label }}
         </span>
       </span>
-      <span class="readout">{{ readout }}</span>
+      <span class="readout" :class="{ note: !readout && note }">{{ readout || note }}</span>
     </div>
     <div ref="container" class="plot"></div>
   </section>
@@ -163,6 +169,10 @@ h3 {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--color-text);
+}
+.readout.note {
+  color: var(--color-warning);
+  font-size: 0.8rem;
 }
 .plot {
   width: 100%;

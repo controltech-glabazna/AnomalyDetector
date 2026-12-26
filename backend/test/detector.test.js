@@ -1,13 +1,13 @@
-// Detector in the backend: only five quantities go to the service, a window with a gap or filled-in
-// values leads to "Collecting data", training locks the faults.
+// Detector in the backend: only five quantities and the choice of the algorithm go to the service, a gap or a filled-in
+// value starts the history again, training locks the faults, the algorithm can be switched.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { buildScorePayload, isWindowValid, QUANTITIES } from '../src/detector.js';
+import { AUTOENCODER, BOOSTING, buildScorePayload, Detector, MAX_HISTORY, QUANTITIES, uninterruptedHistory } from '../src/detector.js';
 import { startServer } from '../../simulator/src/server.js';
 import { startBackend } from '../src/server.js';
 
@@ -39,19 +39,46 @@ test('only five quantities go to the service, nothing from the Simulation folder
   assert.ok(!JSON.stringify(payload).includes('fault'));
 });
 
-test('window: only 60 consecutive records, without gaps and without filled-in values', () => {
-  assert.equal(isWindowValid(records(60)), true);
-  assert.equal(isWindowValid(records(59)), false, 'the window is not full yet');
-  assert.equal(isWindowValid(records(60, { gapAt: 30 })), false, 'seconds are missing');
-  assert.equal(isWindowValid(records(60, { filledAt: 10 })), false, 'a record filled in with the last known value');
-  assert.equal(isWindowValid(records(60, { step: 100 }), 100), true, 'accelerated test with 100 ms spacing');
+test('history: only consecutive records, a gap or a filled-in value starts it again, at most 15 min 59 s', () => {
+  assert.equal(uninterruptedHistory(records(60)).length, 60);
+  assert.equal(uninterruptedHistory(records(100, { gapAt: 30 })).length, 70, 'seconds are missing before record 30');
+  assert.equal(uninterruptedHistory(records(100, { filledAt: 10 })).length, 89, 'record 10 was filled in with the last known value');
+  assert.equal(uninterruptedHistory(records(60, { step: 100 }), 100).length, 60, 'accelerated test with 100 ms spacing');
+  assert.equal(MAX_HISTORY, 15 * 60 + 59);
+  const long = records(1800);
+  const history = uninterruptedHistory(long);
+  assert.equal(history.length, MAX_HISTORY);
+  assert.equal(history.at(-1), long.at(-1), 'the newest records are used');
+});
+
+test('countdown for temperature: ends exactly when 15 min 59 s are available, a filled-in record starts it again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'countdown-test-'));
+  let list = [];
+  const detector = new Detector({ mlUrl: 'http://127.0.0.1:1', getHistory: () => list, writeFaultMode: async () => ({ ok: true }), dataDir: dir });
+  detector.scoring = true; // the service is not needed here
+  const minutes = async (records) => {
+    list = records;
+    await detector.onRecord();
+    return detector.temperatureReadyInMin;
+  };
+  assert.equal(await minutes(records(300)), null, 'the autoencoder does not wait for temperature');
+  assert.deepEqual(detector.setAlgorithm(BOOSTING), { ok: true });
+  assert.equal(await minutes(records(60)), 15);
+  assert.equal(await minutes(records(419)), 9);
+  assert.equal(await minutes(records(958)), 1);
+  assert.equal(await minutes(records(959)), null);
+  assert.equal(await minutes(records(1500)), null);
+  assert.equal(await minutes(records(1500, { filledAt: 1439 })), 15, 'only 60 records since the filled-in one');
+  rmSync(dir, { recursive: true, force: true });
 });
 
 // --- the whole chain with a fake detection service ---
 
 const SIM_PORT = 4873;
 const received = []; // what the service received at /score
-let mlState = 'ready';
+let mlTraining = null; // which algorithm the service is training
+let mlUntrained = []; // algorithms without a model
+const trainRequests = [];
 let trainStatus = 200; // a different status makes training fail
 let fakeMl;
 let fakeMlUrl;
@@ -72,7 +99,13 @@ function startFakeMl(port = 0) {
           res.end(JSON.stringify(data));
         };
         if (req.url === '/status') {
-          return json(200, { state: mlState, progress: { phase: 'training', fraction: 0.5, message: 'Training' }, error: null, model: { threshold: 0.2 } });
+          const algorithms = {};
+          for (const name of [AUTOENCODER, BOOSTING]) {
+            algorithms[name] = mlUntrained.includes(name)
+              ? { state: 'untrained', error: null, model: null }
+              : { state: mlTraining === name ? 'training' : 'ready', error: null, model: { threshold: 0.2 } };
+          }
+          return json(200, { training: mlTraining, progress: { phase: 'training', fraction: 0.5, message: 'Training' }, algorithms });
         }
         if (req.url === '/score') {
           received.push(JSON.parse(body));
@@ -81,10 +114,11 @@ function startFakeMl(port = 0) {
         if (req.url === '/reset') return json(200, { ok: true });
         if (req.url === '/train') {
           if (trainStatus !== 200) return json(trainStatus, { detail: 'test failure' });
-          const { csv } = JSON.parse(body);
+          const { algorithm, csv } = JSON.parse(body);
+          trainRequests.push(algorithm);
           if (!existsSync(join(dataDir, csv))) return json(400, { detail: 'CSV does not exist' });
-          mlState = 'training';
-          setTimeout(() => (mlState = 'ready'), 1500);
+          mlTraining = algorithm;
+          setTimeout(() => (mlTraining = null), 1500);
           return json(200, {});
         }
         json(404, {});
@@ -116,7 +150,8 @@ before(async () => {
     mlUrl: fakeMlUrl,
     reconnectDelayMs: 500,
     watchdogMs: 60000,
-    detectorOptions: { intervalMs: 100, dataDir, trainingHours: 0.05, pollMs: 200 },
+    // steps are 100 ms apart, but the timer in Windows adds about 10 ms
+    detectorOptions: { intervalMs: 110, dataDir, trainingHours: 0.05, pollMs: 200 },
   });
   ws = new WebSocket(`ws://127.0.0.1:${backend.port}/ws`);
   ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
@@ -141,10 +176,47 @@ test('until the window is full the state is Collecting data; then Monitoring, an
   await waitFor(() => received.length >= 5, 5000, 'windows in the service');
   assert.equal(lastStatus().detector.state, 'monitoring');
   for (const body of received) {
-    assert.deepEqual(Object.keys(body).sort(), [...QUANTITIES].sort(), 'only five quantities');
+    assert.deepEqual(Object.keys(body).sort(), ['algorithm', ...QUANTITIES].sort(), 'only the algorithm and five quantities');
+    assert.equal(body.algorithm, AUTOENCODER, 'the default algorithm');
     for (const name of QUANTITIES) assert.equal(body[name].length, 60);
   }
   assert.ok(messages.some((m) => m.type === 'detection'), 'the result goes to the web');
+});
+
+test('switching: all browsers see it, it is saved, gradient boosting gets a longer history, an algorithm without a model is Not trained', async (t) => {
+  // steps go on in the background, so that no gap appears between the parts of the test
+  const ticking = setInterval(() => sim.tick(), 100);
+  t.after(() => clearInterval(ticking));
+  const second = new WebSocket(`ws://127.0.0.1:${backend.port}/ws`);
+  const secondMessages = [];
+  second.on('message', (data) => secondMessages.push(JSON.parse(data.toString())));
+  await new Promise((r) => second.once('open', r));
+  const choose = (algorithm) => ws.send(JSON.stringify({ type: 'setAlgorithm', algorithm }));
+
+  choose(BOOSTING);
+  await waitFor(() => lastStatus()?.detector?.algorithm === BOOSTING, 3000, 'switched');
+  await waitFor(() => secondMessages.filter((m) => m.type === 'status').at(-1)?.status.detector.algorithm === BOOSTING, 3000, 'the other browser');
+  assert.equal(secondMessages.find((m) => m.type === 'algorithmSwitch').switches.at(-1).algorithm, BOOSTING, 'mark for the charts');
+  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'detector-settings.json'), 'utf8')), { algorithm: BOOSTING }, 'survives a restart');
+  assert.equal(new Detector({ mlUrl: fakeMlUrl, dataDir }).algorithm, BOOSTING, 'a new backend loads the choice');
+  await waitFor(() => received.at(-1)?.algorithm === BOOSTING && received.at(-1).speed.length > 60, 12000, 'a longer history for gradient boosting');
+  assert.deepEqual(Object.keys(received.at(-1)).sort(), ['algorithm', ...QUANTITIES].sort());
+  assert.equal(received.at(-1).algorithm, BOOSTING);
+  assert.ok(lastStatus().detector.temperatureReadyInMin >= 15); // exact values are in the countdown test
+
+  mlUntrained = [AUTOENCODER];
+  await sleep(500);
+  assert.notEqual(lastStatus().detector.state, 'untrained', 'gradient boosting has a model');
+  choose(AUTOENCODER);
+  await waitFor(() => lastStatus()?.detector?.state === 'untrained', 3000, 'Not trained');
+  mlUntrained = [];
+  await waitFor(() => lastStatus()?.detector?.state !== 'untrained', 3000, 'trained again');
+
+  choose('other');
+  await waitFor(() => messages.at(-1)?.type === 'algorithmResult' && messages.at(-1).ok === false, 3000, 'unknown algorithm refused');
+  choose(BOOSTING);
+  await waitFor(() => lastStatus()?.detector?.algorithm === BOOSTING, 3000, 'switched back');
+  second.close();
 });
 
 test('after a data outage the state is Collecting data again', async () => {
@@ -168,10 +240,15 @@ test('Learn: faults are turned off and locked, data is generated, then they are 
   assert.equal(locked.ok, false);
   assert.match(locked.error, /locked/);
 
+  ws.send(JSON.stringify({ type: 'setAlgorithm', algorithm: AUTOENCODER }));
+  await waitFor(() => messages.some((m) => m.type === 'algorithmResult' && /during training/.test(m.error)), 3000, 'the switch is locked');
+  assert.equal(lastStatus().detector.algorithm, BOOSTING);
+
   await waitFor(() => lastStatus()?.detector?.state === 'training', 10000, 'state Training');
   await waitFor(() => lastStatus()?.detector?.faultsLocked === false, 20000, 'unlocked after training');
   assert.equal(lastStatus().detector.error, null);
   assert.ok(existsSync(join(dataDir, 'training', 'train_seed101_0.05h.csv')), 'training data generated');
+  assert.deepEqual(trainRequests, [BOOSTING], 'only the chosen algorithm is trained');
 });
 
 test('an error is recognised by its code: an unreachable service clears by itself, failed training stays', async () => {

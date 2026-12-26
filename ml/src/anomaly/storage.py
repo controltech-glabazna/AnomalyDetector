@@ -1,4 +1,8 @@
-"""Saving and loading the trained model (folder data/model/)."""
+"""Saving and loading the trained models. Each algorithm has its own folder:
+
+    data/model/autoencoder/        model.pt (network weights) + model.json
+    data/model/gradient-boosting/  models.joblib (five models) + model.json
+"""
 
 from __future__ import annotations
 
@@ -7,10 +11,14 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+import joblib
+import sklearn
 import torch
 
+from .algorithms import AUTOENCODER, BOOSTING
+from .boosting import BoostingModel, input_names
 from .config import FIRST_VERSION, with_current_name
-from .features import Normalizer
+from .features import QUANTITIES, Normalizer
 from .model import Autoencoder
 from .scoring import model_sizes
 
@@ -30,34 +38,79 @@ class TrainedModel:
 
     # the score is always a ratio to the limit, so the limit is 1
     threshold: float = 1.0
+    algorithm: str = AUTOENCODER
 
 
-def model_dir(data_dir: Path = DATA_DIR) -> Path:
-    return data_dir / MODEL_DIR_NAME
+AnyModel = TrainedModel | BoostingModel
 
 
-def save(trained: TrainedModel, data_dir: Path = DATA_DIR, folder: Path | None = None) -> Path:
-    """Saves the network weights (model.pt) and the configuration, normalisation, limits and training description (model.json)."""
-    folder = folder or model_dir(data_dir)
+def model_dir(data_dir: Path = DATA_DIR, algorithm: str = AUTOENCODER) -> Path:
+    return data_dir / MODEL_DIR_NAME / algorithm
+
+
+def move_old_model(data_dir: Path = DATA_DIR) -> None:
+    """Before gradient boosting was added, the autoencoder was saved directly in data/model/. Moves it to its own folder."""
+    old, new = data_dir / MODEL_DIR_NAME, model_dir(data_dir, AUTOENCODER)
+    names = ("model.pt", "model.json")
+    if (new / "model.json").exists() or not all((old / name).exists() for name in names):
+        return
+    new.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (old / name).replace(new / name)
+
+
+def save(trained: AnyModel, data_dir: Path = DATA_DIR, folder: Path | None = None) -> Path:
+    """Saves the model and the configuration, normalisation, limits and training description (model.json)."""
+    folder = folder or model_dir(data_dir, trained.algorithm)
     folder.mkdir(parents=True, exist_ok=True)
     # first to temporary files, then rename, so that a half-written model is never left behind
-    weights_tmp, info_tmp = folder / "model.pt.tmp", folder / "model.json.tmp"
-    torch.save(trained.model.state_dict(), weights_tmp)
+    boosting = trained.algorithm == BOOSTING
+    model_name = "models.joblib" if boosting else "model.pt"
+    weights_tmp, info_tmp = folder / f"{model_name}.tmp", folder / "model.json.tmp"
+    if boosting:
+        joblib.dump(trained.models, weights_tmp)
+    else:
+        torch.save(trained.model.state_dict(), weights_tmp)
     info = {
         "config": trained.config,
         "thresholds": trained.thresholds,
         "normalizer": trained.normalizer.to_dict(),
         "meta": trained.meta,
     }
+    if boosting:
+        info["inputs"] = trained.inputs
+        info["sklearn"] = sklearn.__version__
     info_tmp.write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
-    weights_tmp.replace(folder / "model.pt")
+    weights_tmp.replace(folder / model_name)
     info_tmp.replace(folder / "model.json")
     return folder
 
 
-def load(data_dir: Path = DATA_DIR, folder: Path | None = None) -> TrainedModel | None:
-    """Loads the saved model. Returns None when there is none."""
-    folder = folder or model_dir(data_dir)
+def load_boosting(folder: Path) -> BoostingModel | None:
+    models_path, info_path = folder / "models.joblib", folder / "model.json"
+    if not models_path.exists() or not info_path.exists():
+        return None
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    if info["sklearn"] != sklearn.__version__:
+        # the library does not guarantee that models saved by another version work the same
+        print(f"Gradient boosting was saved by scikit-learn {info['sklearn']}, now {sklearn.__version__} is installed. Train it again.")
+        return None
+    # the saved inputs must be exactly those the code computes now (and never the estimated quantity)
+    if info["inputs"] != {name: input_names(name, info["config"]) for name in QUANTITIES}:
+        print("Gradient boosting was saved with other inputs than this version uses. Train it again.")
+        return None
+    # joblib can run code stored in the file, so only our own file from data/ is loaded
+    return BoostingModel(joblib.load(models_path), info["inputs"], Normalizer.from_dict(info["normalizer"]),
+                         info["config"], info["thresholds"], info["meta"])
+
+
+def load(data_dir: Path = DATA_DIR, folder: Path | None = None, algorithm: str = AUTOENCODER) -> AnyModel | None:
+    """Loads the saved model of the given algorithm. Returns None when there is none."""
+    if folder is None:
+        move_old_model(data_dir)
+        folder = model_dir(data_dir, algorithm)
+    if algorithm == BOOSTING:
+        return load_boosting(folder)
     weights, info_path = folder / "model.pt", folder / "model.json"
     if not weights.exists() or not info_path.exists():
         return None

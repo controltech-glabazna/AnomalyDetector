@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn",
     "numpy",
     "torch==2.15.0",
+    "scikit-learn>=1.10.0",
 ]
 
 [dependency-groups]

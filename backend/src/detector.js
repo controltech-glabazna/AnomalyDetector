@@ -6,12 +6,20 @@
 
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const QUANTITIES = ['speed', 'pressure', 'current', 'temperature', 'rms'];
 export const WINDOW = 60;
+// The temperature model of gradient boosting looks 15 min back and the deviation is averaged over 60 s,
+// so it needs 15 min 59 s of uninterrupted history. Nothing longer is sent.
+export const MAX_HISTORY = 15 * 60 + WINDOW - 1;
+
+/** Algorithms the user can choose from (the keys are the same as in the detection service). */
+export const AUTOENCODER = 'autoencoder';
+export const BOOSTING = 'gradient-boosting';
+export const ALGORITHMS = [AUTOENCODER, BOOSTING];
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_DATA_DIR = resolve(process.env.DATA_DIR ?? resolve(PROJECT_ROOT, 'data'));
@@ -26,7 +34,7 @@ export const ErrorCode = {
   TRAINING_FAILED: 'TRAINING_FAILED',
 };
 
-/** Window for the detector: only five quantities from the last 60 records. */
+/** Data for the detector: only five quantities from the given records. */
 export function buildScorePayload(records) {
   const payload = {};
   for (const name of QUANTITIES) payload[name] = records.map((r) => r[name]);
@@ -34,21 +42,22 @@ export function buildScorePayload(records) {
 }
 
 /**
- * Is the window usable? 60 consecutive records, 1 s apart (±30 %), none filled in
- * with the last known value, and all values are numbers.
+ * The newest uninterrupted history: consecutive records 1 s apart (±30 %), none filled in
+ * with the last known value, and all values are numbers. At most MAX_HISTORY records.
+ * An outage or a filled-in record starts the history again.
  */
-export function isWindowValid(records, intervalMs = 1000) {
-  if (records.length < WINDOW) return false;
-  for (let i = 0; i < records.length; i++) {
-    const r = records[i];
-    if (r.filled) return false;
-    if (!QUANTITIES.every((name) => Number.isFinite(r[name]))) return false;
-    if (i > 0) {
-      const gap = r.t - records[i - 1].t;
-      if (gap < 0.7 * intervalMs || gap > 1.3 * intervalMs) return false;
+export function uninterruptedHistory(records, intervalMs = 1000) {
+  let start = records.length;
+  while (start > 0 && records.length - start < MAX_HISTORY) {
+    const r = records[start - 1];
+    if (r.filled || !QUANTITIES.every((name) => Number.isFinite(r[name]))) break;
+    if (start < records.length) {
+      const gap = records[start].t - r.t;
+      if (gap < 0.7 * intervalMs || gap > 1.3 * intervalMs) break;
     }
+    start--;
   }
-  return true;
+  return records.slice(start);
 }
 
 async function request(url, { method = 'GET', body, timeoutMs = 3000 } = {}) {
@@ -82,13 +91,16 @@ export class Detector extends EventEmitter {
     this.trainingHours = trainingHours;
     this.pollMs = pollMs;
 
-    this.ml = { reachable: false, state: null, error: null, threshold: null }; // last state of the service
+    this.settingsFile = resolve(dataDir, 'detector-settings.json');
+    this.algorithm = this.#loadAlgorithm(); // the chosen algorithm, the same for all browsers
+    // last state of the service; algorithms: { [name]: { state, error, model } }
+    this.ml = { reachable: false, training: null, algorithms: {} };
     this.trainingRun = false; // training run by the backend is in progress
     this.training = null; // training progress { phase, fraction, message }
     this.error = null; // last error (of training or of the service), text for the web
     this.errorCode = null; // code of that error (ErrorCode)
     this.faultsLocked = false;
-    this.windowValid = false;
+    this.historyLength = 0; // length of the uninterrupted history in seconds
     this.needReset = true; // after a data outage reset the alarm in the service
     this.scoring = false;
     this.lastResult = null;
@@ -108,20 +120,75 @@ export class Detector extends EventEmitter {
   get status() {
     return {
       state: this.state,
+      algorithm: this.algorithm,
+      temperatureReadyInMin: this.temperatureReadyInMin,
       training: this.training,
       error: this.error,
       errorCode: this.errorCode,
       faultsLocked: this.faultsLocked,
-      threshold: this.ml.threshold,
+      threshold: this.#service?.model?.threshold ?? null,
     };
   }
 
+  /** State of the chosen algorithm in the service. */
+  get #service() {
+    return this.ml.algorithms[this.algorithm];
+  }
+
+  /** In how many minutes the temperature estimate is available; null = it is available, or the algorithm does not wait for it. */
+  get temperatureReadyInMin() {
+    if (this.algorithm !== BOOSTING || this.historyLength >= MAX_HISTORY) return null;
+    return Math.ceil((MAX_HISTORY - this.historyLength) / 60);
+  }
+
   get state() {
-    if (this.trainingRun || this.ml.state === 'training') return 'training';
+    if (this.trainingRun || this.ml.training) return 'training';
     if (!this.ml.reachable) return 'error';
-    if (this.ml.state === 'untrained') return 'untrained';
-    if (this.ml.state === 'error') return 'error';
-    return this.windowValid ? 'monitoring' : 'collecting';
+    if (this.#service?.state === 'untrained') return 'untrained';
+    if (this.#service?.state === 'error') return 'error';
+    return this.historyLength >= WINDOW ? 'monitoring' : 'collecting';
+  }
+
+  #loadAlgorithm() {
+    try {
+      const { algorithm } = JSON.parse(readFileSync(this.settingsFile, 'utf8'));
+      if (ALGORITHMS.includes(algorithm)) return algorithm;
+    } catch {
+      // no choice saved yet
+    }
+    return AUTOENCODER;
+  }
+
+  /**
+   * Switches the algorithm. The history of measurements stays, so the countdown for temperature goes on.
+   * The service resets the alarms by itself when the first window for another algorithm arrives.
+   * @returns {{ok: boolean, error?: string}}
+   */
+  setAlgorithm(algorithm) {
+    if (!ALGORITHMS.includes(algorithm)) return { ok: false, error: 'Unknown algorithm' };
+    if (this.state === 'training') return { ok: false, error: 'The algorithm cannot be switched during training' };
+    if (algorithm === this.algorithm) return { ok: true };
+    try {
+      mkdirSync(this.dataDir, { recursive: true });
+      writeFileSync(this.settingsFile, JSON.stringify({ algorithm }, null, 1));
+    } catch (error) {
+      return { ok: false, error: `The choice could not be saved: ${error.message}` };
+    }
+    this.algorithm = algorithm;
+    this.lastResult = null;
+    if (this.errorCode !== ErrorCode.SERVICE_UNREACHABLE) this.#setError(null); // it concerned the other algorithm
+    this.#takeServiceError();
+    this.emit('switch', algorithm);
+    this.#emitStatus();
+    return { ok: true };
+  }
+
+  #setService(data) {
+    this.ml = { reachable: true, training: data.training, algorithms: data.algorithms };
+  }
+
+  #takeServiceError() {
+    if (this.#service?.state === 'error' && this.#service.error) this.#setError(ErrorCode.SERVICE_ERROR, this.#service.error);
   }
 
   /** Sets the last error; #setError(null) clears it. */
@@ -142,9 +209,9 @@ export class Detector extends EventEmitter {
     const before = JSON.stringify(this.status);
     try {
       const { data } = await request(`${this.mlUrl}/status`, { timeoutMs: 2000 });
-      this.ml = { reachable: true, state: data.state, error: data.error, threshold: data.model?.threshold ?? null };
+      this.#setService(data);
       if (!this.trainingRun && this.errorCode === ErrorCode.SERVICE_UNREACHABLE) this.#setError(null);
-      if (data.state === 'error' && data.error) this.#setError(ErrorCode.SERVICE_ERROR, data.error);
+      this.#takeServiceError();
     } catch {
       this.ml = { ...this.ml, reachable: false };
       if (!this.trainingRun) this.#setError(ErrorCode.SERVICE_UNREACHABLE, this.#unreachableText);
@@ -154,22 +221,28 @@ export class Detector extends EventEmitter {
 
   /** Called after every new record. */
   async onRecord() {
-    const before = this.state;
-    const records = this.getHistory().slice(-WINDOW);
-    this.windowValid = isWindowValid(records, this.intervalMs);
-    if (!this.windowValid) this.needReset = true;
-    if (this.state !== before) this.#emitStatus();
+    const before = JSON.stringify(this.status);
+    const records = uninterruptedHistory(this.getHistory(), this.intervalMs);
+    this.historyLength = records.length;
+    if (records.length < WINDOW) this.needReset = true;
+    if (JSON.stringify(this.status) !== before) this.#emitStatus(); // a new state or another minute of the countdown
 
     if (this.state !== 'monitoring' || this.scoring) return;
     this.scoring = true;
+    const algorithm = this.algorithm;
     try {
       if (this.needReset) {
         await request(`${this.mlUrl}/reset`, { method: 'POST' });
         this.needReset = false;
       }
-      const { ok, data } = await request(`${this.mlUrl}/score`, { method: 'POST', body: buildScorePayload(records) });
-      if (ok) {
-        this.lastResult = { t: records.at(-1).t, ...data };
+      const { ok, data } = await request(`${this.mlUrl}/score`, {
+        method: 'POST',
+        // the autoencoder works with the last 60 s only
+        body: { algorithm, ...buildScorePayload(algorithm === BOOSTING ? records : records.slice(-WINDOW)) },
+      });
+      // a result that arrives after a switch belongs to the previous algorithm
+      if (ok && algorithm === this.algorithm) {
+        this.lastResult = { t: records.at(-1).t, ...data, algorithm };
         this.emit('result', this.lastResult);
       }
     } catch {
@@ -185,11 +258,11 @@ export class Detector extends EventEmitter {
   }
 
   /**
-   * Training after a click on "Learn". Returns at once, progress is sent as the state.
+   * Training of the chosen algorithm after a click on "Learn". Returns at once, progress is sent as the state.
    * @returns {{ok: boolean, error?: string}}
    */
   train() {
-    if (this.trainingRun || this.ml.state === 'training') return { ok: false, error: 'Training is already running' };
+    if (this.state === 'training') return { ok: false, error: 'Training is already running' };
     if (!this.ml.reachable) return { ok: false, error: this.#unreachableText };
     this.#runTraining();
     return { ok: true };
@@ -210,17 +283,17 @@ export class Detector extends EventEmitter {
       await this.#generate();
 
       // 3)–5) training, limits and saving are done by the service; progress is read from /status
-      const start = await request(`${this.mlUrl}/train`, { method: 'POST', body: { csv: this.#trainingCsv() } });
+      const start = await request(`${this.mlUrl}/train`, { method: 'POST', body: { algorithm: this.algorithm, csv: this.#trainingCsv() } });
       if (!start.ok) throw new Error(start.data?.detail ?? `Training could not be started (${start.status})`);
       for (;;) {
         await new Promise((r) => setTimeout(r, 500));
         const { data } = await request(`${this.mlUrl}/status`);
-        this.ml = { reachable: true, state: data.state, error: data.error, threshold: data.model?.threshold ?? null };
-        if (data.state === 'training') {
+        this.#setService(data);
+        if (data.training) {
           this.#progress(data.progress.phase, data.progress.fraction, data.progress.message);
           continue;
         }
-        if (data.error) throw new Error(data.error);
+        if (this.#service.error) throw new Error(this.#service.error);
         break;
       }
       this.training = { phase: 'done', fraction: 1, message: 'Trained' };
